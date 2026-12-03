@@ -81,11 +81,31 @@ impl Tabs {
     fn ids(&self) -> Vec<String> {
         self.tui.tabs.tabs(&self.tui).iter().map(|tab| tab.session_id.clone()).collect()
     }
+
+    /// Waits for the work a tab change started to land before a measurement: the tab file it wrote lists `tabs`, the
+    /// storage watch's debounced reload has run, and the reads the tabs prefetch are answered. Their replies are
+    /// output, not idle; counting them would make a measurement depend on when those threads ran.
+    fn settled(&self, tabs: &Value) {
+        self.wait_file("tabs", |file| file["cwd"][cwd()]["tabs"] == *tabs);
+        // The watch debounces a write by 50 ms and nothing says when it reloads, so that time passes here, while the
+        // app's mail is drained.
+        self.app.wait_until(std::time::Duration::from_millis(100), || false);
+        let quiet = self.app.wait_until(WAIT, || {
+            self.app.render();
+            self.memory.in_flight() == 0 && !self.app.needs_frame()
+        });
+        assert!(quiet, "the work the app started did not land");
+    }
 }
 
 /// The stored tabs once both sessions are open and their titles have loaded.
 fn both_tabs() -> Value {
     json!([{ "sessionID": "ses_a", "title": "Fix the parser" }, { "sessionID": "ses_b", "title": "Write the docs" }])
+}
+
+/// The stored tabs once the busy session's tab is closed.
+fn only_b() -> Value {
+    json!([{ "sessionID": "ses_b", "title": "Write the docs" }])
 }
 
 fn cwd() -> String {
@@ -342,8 +362,8 @@ fn a_closed_busy_tab_stops_the_pulse_ticks() {
     let h = mount(100, json!({}));
     h.open("ses_b");
     h.wait_for("Write the docs");
-    // The app at rest, after the startup's one-off timers.
-    h.app.idle(std::time::Duration::from_secs(8));
+    // The app at rest, after the startup's one-off timers, its tab write and the reads it prefetched.
+    h.settled(&both_tabs());
     let rest = h.app.idle(std::time::Duration::from_secs(8));
     let event = json!({
         "id": "evt_1", "created": 10_000, "type": "session.execution.started",
@@ -362,11 +382,13 @@ fn a_closed_busy_tab_stops_the_pulse_ticks() {
         !h.app.needs_frame()
     });
     assert!(still, "a closed tab still ticks");
-    // The same in `App::run`'s loop: once the close's one-off timers have run, a closed tab costs what the app costs
-    // at rest, or a fixture retry's frame.
-    h.app.idle(std::time::Duration::from_secs(8));
+    // The same in `App::run`'s loop: once the close's one-off timers have run and its writes and reads have landed,
+    // a closed tab costs what the app costs at rest. A pulse wakes the loop every 50 ms (about 160 times in 8 s); a
+    // reply that lands late costs a frame or two, so the window is bounded well under a pulse, not at an exact count.
+    h.settled(&only_b());
     let closed = h.app.idle(std::time::Duration::from_secs(8));
-    assert!(closed.frames <= 1 && closed.wakeups <= rest.wakeups + closed.frames, "{closed:?}, at rest {rest:?}");
+    assert!(closed.frames <= 4, "{closed:?}, at rest {rest:?}");
+    assert!(closed.wakeups <= rest.wakeups + closed.frames, "{closed:?}, at rest {rest:?}");
 }
 
 #[test]
@@ -657,4 +679,113 @@ fn a_reload_keeps_the_rail_width_a_drag_committed() {
         h.tui.frame.rail_width(&h.tui) == 50
     });
     assert!(applied, "another client's width did not apply: rail {}", h.tui.frame.rail_width(&h.tui));
+}
+
+#[test]
+fn compact_rail_tooltip_hides_while_dragging_and_on_leave() {
+    let h = mount(120, json!({ "tabs": { "layout": "vertical" } }));
+    h.open("ses_b");
+    h.wait_for("Write the docs");
+    h.app.drag((41, 10), (3, 10));
+    assert!(h.app.wait_until(WAIT, || h.tui.frame.rail_width(&h.tui) == 5), "no compact rail");
+    h.app.render();
+
+    // Hovering a compact tab shows its title beside the rail.
+    h.app.hover(2, 3);
+    assert!(h.app.render().text().contains("Fix the parser"), "tooltip missing on hover:\n{}", h.app.text());
+
+    // Pressing to drag hides the tooltip until release.
+    h.app.mouse(opentui::input::MouseEventKind::Down(opentui::input::MouseButton::Left), 2, 3);
+    assert!(!h.app.render().text().contains("Fix the parser"), "tooltip stayed during press:\n{}", h.app.text());
+    h.app.mouse(opentui::input::MouseEventKind::Up(opentui::input::MouseButton::Left), 2, 3);
+    assert!(h.app.render().text().contains("Fix the parser"), "tooltip did not return on release:\n{}", h.app.text());
+
+    // Leaving the rail (including moving onto the tooltip's own cells) hides the tooltip.
+    h.app.hover(10, 3);
+    assert!(!h.app.render().text().contains("Fix the parser"), "tooltip stayed after leave:\n{}", h.app.text());
+}
+
+#[test]
+fn compact_rail_tooltip_follows_scroll() {
+    let h = mount(120, json!({ "tabs": { "layout": "vertical" } }));
+    h.open("ses_b");
+    h.wait_for("Write the docs");
+    h.app.drag((41, 10), (3, 10));
+    assert!(h.app.wait_until(WAIT, || h.tui.frame.rail_width(&h.tui) == 5), "no compact rail");
+    h.app.resize(120, 7);
+    h.app.render();
+
+    h.app.hover(2, 3);
+    assert!(
+        h.app.render().text().lines().nth(3).is_some_and(|line| line.contains("Fix the parser")),
+        "tooltip missing on hover:\n{}",
+        h.app.text()
+    );
+
+    // One step puts the gap under the pointer; a second puts the next tab under it.
+    h.app.mouse(opentui::input::MouseEventKind::ScrollDown, 2, 3);
+    assert!(
+        h.app.render().text().lines().nth(3).is_some_and(|line| !line.contains("Fix the parser")),
+        "tooltip stayed over the gap:\n{}",
+        h.app.text()
+    );
+    h.app.mouse(opentui::input::MouseEventKind::ScrollDown, 2, 3);
+    assert!(
+        h.app.render().text().lines().nth(3).is_some_and(|line| line.contains("Write the docs")),
+        "tooltip did not move to the next tab:\n{}",
+        h.app.text()
+    );
+
+    // Scrolling past the active tab's clamp keeps the tooltip on the tab still under the pointer.
+    h.app.mouse(opentui::input::MouseEventKind::ScrollDown, 2, 3);
+    assert!(
+        h.app.render().text().lines().nth(3).is_some_and(|line| line.contains("Write the docs")),
+        "tooltip left the tab when scroll clamped:\n{}",
+        h.app.text()
+    );
+}
+
+#[test]
+fn vertical_rail_scrolls_only_on_overflow() {
+    let memory = Memory::new(routes());
+    let config = support::config(support::decode(r#"{ "animations": false, "tabs": { "layout": "vertical" } }"#));
+    let h = support::mount(120, 30, Deps { config, ..support::deps(Arc::new(memory.clone())) });
+    let settle = |height: u16| {
+        h.app.resize(120, height);
+        assert!(h.app.wait_until(WAIT, || {
+            h.app.render();
+            memory.in_flight() == 0 && !h.app.needs_frame()
+        }));
+    };
+    h.wait_for("Fix the parser");
+    h.tui.navigate(support::session_route("ses_b"));
+    h.wait_for("Write the docs");
+
+    // Two tabs fit at height 8 wide (1 + 2*3 + 1) and height 9 compact (2 + 2*2 + 3).
+    for (compact, fit, short, marker) in [(false, 8, 6, "+ New session"), (true, 9, 7, "+")] {
+        if compact {
+            h.tui.navigate(support::session_route("ses_b"));
+            settle(30);
+            h.app.drag((41, 4), (3, 4));
+            assert!(h.app.wait_until(WAIT, || h.tui.frame.rail_width(&h.tui) == 5), "no compact rail");
+        }
+        let y = if compact { 3 } else { 1 };
+        for height in [30, fit] {
+            settle(height);
+            h.app.hover(2, y);
+            let before = h.app.render().text();
+            h.app.scroll(2, y, true);
+            assert!(!h.app.needs_frame() && h.app.render().text() == before, "compact={compact} height={height}");
+        }
+        h.tui.navigate(support::session_route("ses_a"));
+        settle(short);
+        assert!(!h.app.render().text().lines().nth(5).unwrap().trim_start().starts_with(marker));
+        h.app.scroll(2, 3, true);
+        h.app.scroll(2, 3, true);
+        let bottom = h.app.render().text();
+        assert!(bottom.lines().nth(5).unwrap().trim_start().starts_with(marker), "{bottom}");
+        assert!(!compact || bottom.lines().nth(1).unwrap().trim_start().starts_with('⌕'), "{bottom}");
+        h.app.scroll(2, 3, true);
+        assert!(!h.app.needs_frame() && h.app.render().text() == bottom, "compact={compact}: scrolled past end");
+    }
 }

@@ -246,6 +246,7 @@ export function GenericTool(
     tool: string
     input?: GenericToolInput
     output?: string
+    action?: JSX.Element
   },
 ) {
   const i18n = useI18n()
@@ -266,6 +267,7 @@ export function GenericTool(
         subtitle: label(props.input),
         args: args(props.input),
       }}
+      action={props.action}
     >
       <Show when={input()}>
         {(value) => (

@@ -1,9 +1,9 @@
-import { expect, story } from "../../stories/playwright/story"
+import { expect, test } from "../../lab/playwright/test"
 
-story.describe("touch timeline", () => {
-  story.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+test.describe("touch timeline", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 
-  story("shows each message's details without hover when enabled", async ({ mount, page }) => {
+  test("shows each message's details without hover when enabled", async ({ mount, page }) => {
     const timeline = await mount("current-session-timeline-rows--agent-message-metadata", {
       args: { showMessageMetadata: true },
     })
@@ -20,7 +20,7 @@ story.describe("touch timeline", () => {
     )
   })
 
-  story("hides timestamps when the preference is off on touch devices", async ({ mount }) => {
+  test("hides timestamps when the preference is off on touch devices", async ({ mount }) => {
     const timeline = await mount("current-session-timeline-rows--agent-message-metadata", {
       args: { showMessageMetadata: false },
     })
@@ -32,7 +32,7 @@ story.describe("touch timeline", () => {
     await expect(finalMeta.locator('[data-slot="text-part-meta-item"]')).toHaveCount(1)
   })
 
-  story("keeps message actions and metadata visible without hover", async ({ mount, page }) => {
+  test("keeps message actions and metadata visible without hover", async ({ mount, page }) => {
     const timeline = await mount("current-session-timeline-rows--response-speed")
     expect(await page.evaluate(() => matchMedia("(hover: none)").matches)).toBe(true)
 
@@ -45,10 +45,12 @@ story.describe("touch timeline", () => {
     // Only the turn's final part offers the copy control when message details are disabled.
     const footers = timeline.locator('[data-slot="text-part-copy-wrapper"]')
     await expect(footers).toHaveCount(1)
+
     for (const footer of await footers.all()) {
       await expect(footer).toHaveCSS("opacity", "1")
       await expect(footer).toHaveCSS("pointer-events", "auto")
     }
+
     await expect(timeline.getByRole("button", { name: "Copy response", exact: true })).toHaveCount(1)
 
     // Agent and model are omitted on mobile, leaving only the response duration.
@@ -62,7 +64,7 @@ story.describe("touch timeline", () => {
     await expect(responseMeta.locator('[data-slot="text-part-meta-speed"]')).toBeHidden()
   })
 
-  story("keeps the always-shown chevron clear of the prompt's text", async ({ mount }) => {
+  test("keeps the always-shown chevron clear of the prompt's text", async ({ mount }) => {
     const timeline = await mount("current-prompt-message--pending")
     await timeline.getByLabel("Delivery state").selectOption("delivered")
     const bubble = timeline.locator('[data-slot="user-message-text"]')
@@ -102,7 +104,7 @@ story.describe("touch timeline", () => {
     expect(overlaps).toBe(0)
   })
 
-  story("keeps shell copy visible without hover", async ({ mount }) => {
+  test("keeps shell copy visible without hover", async ({ mount }) => {
     const timeline = await mount("current-session-terminal-work--expanded-shell")
     const copy = timeline.locator('[data-slot="bash-copy"]')
     await expect(copy).toHaveCount(2)
@@ -113,7 +115,7 @@ story.describe("touch timeline", () => {
     }
   })
 
-  story("keeps error copy visible without hover", async ({ mount, page }) => {
+  test("keeps error copy visible without hover", async ({ mount, page }) => {
     const errors = await mount("components-tool-error-card--all")
     const patch = errors.locator('[data-kind="tool-error-card"]').filter({ hasText: "Patch" })
     await patch.getByRole("button", { name: /Patch.*Verification failed/ }).tap()
@@ -123,7 +125,7 @@ story.describe("touch timeline", () => {
     await expect(copy).toHaveCSS("pointer-events", "auto")
   })
 
-  story("keeps fenced code copy visible without hover", async ({ mount }) => {
+  test("keeps fenced code copy visible without hover", async ({ mount }) => {
     const markdown = await mount("components-markdown--complete-response")
     const code = markdown.locator('[data-component="markdown-code"]').filter({ hasText: "export const value = 42" })
     await expect(code).toHaveCount(1)
@@ -133,7 +135,7 @@ story.describe("touch timeline", () => {
     await expect(footer).toHaveCSS("pointer-events", "auto")
   })
 
-  story("stops lighting a compaction divider once a tap closes it", async ({ mount }) => {
+  test("stops lighting a compaction divider once a tap closes it", async ({ mount }) => {
     const timeline = await mount("current-session-timeline-rows--compaction-and-continuation")
     const divider = timeline.locator('[data-slot="session-compaction-divider"]')
     const label = divider.locator('[data-slot="session-compaction-label"]')
@@ -150,7 +152,7 @@ story.describe("touch timeline", () => {
   })
 })
 
-story("desktop user message actions still appear on hover and keyboard focus", async ({ mount, page }) => {
+test("desktop user message actions still appear on hover and keyboard focus", async ({ mount, page }) => {
   const timeline = await mount("current-session-timeline-rows--conversation", { args: { scenario: "interruption" } })
   expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(true)
 
@@ -168,7 +170,7 @@ story("desktop user message actions still appear on hover and keyboard focus", a
   await expect(actions).toHaveCSS("pointer-events", "auto")
 })
 
-story("desktop keeps only the latest response copy visible at rest", async ({ mount, page }) => {
+test("desktop keeps only the latest response copy visible at rest", async ({ mount, page }) => {
   const timeline = await mount("current-session-timeline-rows--response-speed", { args: { steered: true } })
   expect(await page.evaluate(() => matchMedia("(hover: hover)").matches)).toBe(true)
 
@@ -233,7 +235,7 @@ story("desktop keeps only the latest response copy visible at rest", async ({ mo
   await expect(actions).toHaveCSS("pointer-events", "auto")
 })
 
-story("assistant message metadata is always visible on desktop", async ({ mount, page }) => {
+test("assistant message metadata is always visible on desktop", async ({ mount, page }) => {
   const timeline = await mount("current-session-timeline-rows--agent-message-metadata", {
     args: { showMessageMetadata: true },
   })
@@ -262,26 +264,31 @@ story("assistant message metadata is always visible on desktop", async ({ mount,
   await expect(nanoMeta).toContainText("Build")
 })
 
-story("new timeline shows each message's details on desktop", async ({ mount, page }) => {
+test("new timeline shows each message's details on desktop", async ({ mount, page }) => {
   const timeline = await mount("current-session-timeline-rows--agent-message-metadata", {
     args: { showMessageMetadata: true, next: true },
   })
+
   await page.mouse.move(0, 0)
   const sonnet = timeline.locator('[data-timeline-part-id="msg_agent_metadata_sonnet:text:0"] [data-slot="text-part-meta"]')
   const nano = timeline.locator('[data-timeline-part-id="msg_agent_metadata_nano:text:0"] [data-slot="text-part-meta"]')
   await expect(sonnet).toBeVisible()
   await expect(sonnet).toContainText("Claude Sonnet 4")
   await expect(nano).toBeVisible()
+
   const timestamps = await page.evaluate(() => {
     const format = new Intl.DateTimeFormat("en", { dateStyle: "short", timeStyle: "medium" })
+
     return [format.format(1_735_689_602_000), format.format(1_735_689_604_000)]
   })
+
   await expect(sonnet.locator('[data-slot="text-part-meta-item"]').last()).toHaveText(timestamps[0])
   await expect(nano.locator('[data-slot="text-part-meta-item"]').last()).toHaveText(timestamps[1])
 })
 
-story("shows message details at tablet widths even when hover is available", async ({ mount, page }) => {
+test("shows message details at tablet widths even when hover is available", async ({ mount, page }) => {
   await page.setViewportSize({ width: 1024, height: 844 })
+
   const timeline = await mount("current-session-timeline-rows--agent-message-metadata", {
     args: { showMessageMetadata: true },
   })
@@ -292,7 +299,7 @@ story("shows message details at tablet widths even when hover is available", asy
   await expect(footer.locator('[data-slot="text-part-meta"]')).toHaveCSS("opacity", "1")
 })
 
-story("assistant message metadata stays hidden when the preference is disabled", async ({ mount }) => {
+test("assistant message metadata stays hidden when the preference is disabled", async ({ mount }) => {
   const timeline = await mount("current-session-timeline-rows--agent-message-metadata", {
     args: { showMessageMetadata: false },
   })

@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 import { Base64 } from "effect/encoding"
 import { Headers } from "effect/http"
+import { Api } from "../api.js"
 import { Route } from "../route/client.js"
 import { Auth } from "../route/auth.js"
 import { Endpoint } from "../route/endpoint.js"
@@ -188,7 +189,10 @@ const toolUpdates = {
 
 const isHostedTool = (tool: ToolEntry) => tool.type === "tool" && tool.native !== undefined
 
-const declaresInPlace = (request: LLMRequest) => toolUpdateKinds(request).includes("add")
+// Automatic `context_management` compaction drops developer messages, removal notices included, while the tools stay
+// declared, so tool changes fold alongside it.
+const declaresInPlace = (request: LLMRequest) =>
+  request.providerOptions?.contextManagement === undefined && toolUpdateKinds(request).includes("add")
 
 const nativeImageToolInput = (tool: ToolDefinition) => {
   const native = tool.native?.openai
@@ -291,7 +295,7 @@ const lowerToolChoice = (
   tools: ReadonlyArray<ToolEntry>,
   custom: ReadonlyMap<string, OpenAIFreeform.Custom>,
 ) =>
-  ProviderShared.matchToolChoice(NAME, toolChoice, {
+  ProviderShared.matchToolChoice(toolChoice, {
     auto: () => "auto" as const,
     none: () => "none" as const,
     required: () => "required" as const,
@@ -335,7 +339,7 @@ const fromRequest = Effect.fn("OpenAIResponses.fromRequest")(function* (request:
       request.tools.length === 0 && !addsTools(request)
         ? undefined
         : (OpenResponses.allowedToolChoice(options, custom) ??
-          (request.toolChoice ? yield* lowerToolChoice(request.toolChoice, request.tools, custom) : undefined)),
+          (request.toolChoice ? lowerToolChoice(request.toolChoice, request.tools, custom) : undefined)),
   }
 })
 
@@ -406,6 +410,7 @@ export const protocol = Protocol.make({
   }),
   supportsEffortUpdates,
   toolUpdates,
+  namespaces: true,
 })
 
 const endpoint = Endpoint.path<OpenAIResponsesBody>(PATH, { baseURL: DEFAULT_BASE_URL })
@@ -420,14 +425,16 @@ export const transport = channelTransport({
   headers: (headers) => Headers.set(headers, "openai-beta", headers["openai-beta"] ?? WEBSOCKET_PROTOCOL_HEADER),
 })
 
+const compact = {
+  endpoint: ResponsesCompaction.make(adapter, (request) => {
+    const custom = OpenAIFreeform.tools(request)
+    return Effect.forEach(request.tools, (tool) => lowerToolEntry(tool, custom))
+  }),
+  trigger: ResponsesCheckpoint.make(checkpointBody),
+}
+
 export const route = Route.make({
-  compact: {
-    endpoint: ResponsesCompaction.make(adapter, (request) => {
-      const custom = OpenAIFreeform.tools(request)
-      return Effect.forEach(request.tools, (tool) => lowerToolEntry(tool, custom))
-    }),
-    trigger: ResponsesCheckpoint.make(checkpointBody),
-  },
+  compact,
   id: ADAPTER,
   provider: "openai",
   providerMetadataKey: "openai",
@@ -436,6 +443,16 @@ export const route = Route.make({
   auth,
   transport,
   options: { providerOptions: { store: false, include: ["reasoning.encrypted_content"] } },
+})
+
+/** OpenAI Responses over the reusable WebSocket channel, with `/responses/compact` and in-band compaction. */
+export const api = Api.http({
+  name: "responses",
+  kind: "language",
+  protocol,
+  path: PATH,
+  transport,
+  compact,
 })
 
 export * as OpenAIResponses from "./openai-responses.js"

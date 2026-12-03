@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { Bus } from "@opencode/core/bus"
 import { Context, Effect, Layer, Sink, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { ExitCode, makeHandle, ProcessId } from "effect/process/ChildProcessSpawner"
@@ -17,6 +18,7 @@ import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
 import { ShellSelect } from "@opencode/core/shell/select"
 import { Tool } from "@opencode/core/tool"
@@ -25,7 +27,7 @@ import { ShellTool } from "@opencode/core/tool/plugin/shell"
 import { hostEnvironmentLayer, recordingEnvironmentLayer } from "./fixture/environment"
 import { tempGlobalLayer } from "./fixture/global"
 import { disabledPersistentPtyLayer } from "./fixture/persistent-pty"
-import { elsewhere, machineFacts } from "./fixture/target-environment"
+import { elsewhere, machineOptions } from "./fixture/target-environment"
 import { location } from "./fixture/location"
 import { withTempDir } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
@@ -45,8 +47,10 @@ const shellToolNode = makeLocationNode({
     Job.node,
     Location.node,
     Shell.node,
+    RipgrepBinary.node,
     Shell.daemonNode,
     ShellSelect.node,
+    Bus.node,
     Tool.node,
   ],
 })
@@ -76,8 +80,8 @@ const run = (id: Environment.ID, workspaceID?: Workspace.ID) =>
         // With the session's id this is the host, which hosts the server only outside a workspace. With any other
         // id it is a machine.
         ...(id === Environment.localID
-          ? { ...host, hostsServer: workspaceID === undefined }
-          : { files: host.files, ...machineFacts }),
+          ? { ...host, local: workspaceID === undefined }
+          : { files: host.files, ...machineOptions }),
         id,
         spawner: ChildProcessSpawner.make((command) =>
           Effect.sync(() => {

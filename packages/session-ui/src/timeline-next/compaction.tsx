@@ -29,7 +29,8 @@ export function CompactionQueued() {
 
 /**
  * A compaction, drawn with the timeline's own dividers: as tall as their text, with a plain line, spaced like the rows
- * around them. An automatic one is one quiet divider instead.
+ * around them. An automatic one is one quiet divider instead. A failed one has no summary to open, so it draws only the
+ * divider saying how it ended.
  */
 export function CompactionMessage(props: {
   message: SessionMessageCompaction
@@ -99,7 +100,9 @@ export function CompactionMessage(props: {
       }
     >
       <div data-component="session-compaction-message" class="flex flex-col gap-[var(--timeline-gap-m)]">
-        <Separator label={i18n.t("ui.messagePart.compaction.started")} />
+        <Show when={props.message.status !== "failed"}>
+          <Separator label={i18n.t("ui.messagePart.compaction.started")} />
+        </Show>
         <Show when={props.showSummary && summary().trim()}>
           <BasicTool
             icon="archive"
