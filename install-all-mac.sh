@@ -39,8 +39,7 @@ BUNDLED_VERSION="$(cat "$APP/Contents/Resources/opencode-cli.version")"
 [[ -n "$VERSION" && "$VERSION" == "$BUNDLED_VERSION" ]] || { echo "ERROR: CLI and packaged app versions do not match." >&2; exit 1; }
 echo "Build version: $VERSION"
 if (( DESKTOP )) && pgrep -f '/OpenCode Dev.app/Contents/MacOS/' >/dev/null; then
-  echo "ERROR: OpenCode Dev is running. Quit it before installing the desktop app." >&2
-  exit 1
+  echo "OpenCode Dev is running; it keeps using the old app until you relaunch it."
 fi
 if (( RESTART && ! YES )); then
   echo "Restarting the background server interrupts active sessions and their terminals."
