@@ -48,7 +48,6 @@ export type MockFileContent =
 
 export interface MockServerConfig {
   server?: string
-  schedule?: (input: { method: string; path: string; body: unknown }) => MockAnswer
   // The machine name `/api/info` reports; omitted like a server that predates it.
   hostname?: string
   provider: Resolvable<MockProviderCatalog>
@@ -176,6 +175,10 @@ export interface MockServerConfig {
   onBackground?: (input: { sessionID: string }) => void
   // Serves `/api/experimental/automation*`; defaults to an empty list.
   automations?: AutomationInfo[]
+  // `automation.create` hook: receives the request body and the row the mock stores.
+  onAutomationCreate?: (input: { body: unknown; row: AutomationInfo }) => void
+  // `automation.update` hook: receives the request body and the row the mock stores.
+  onAutomationUpdate?: (input: { body: unknown; row: AutomationInfo }) => void
   // Serves the session-scoped persistent PTY routes and their connect WebSockets (`e2e/utils/persistent-pty.ts`).
   // Without it, the server has a working daemon and no terminals; `capability: false` makes the routes answer 503.
   persistentPty?: MockPersistentPtyConfig
@@ -364,6 +367,9 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
   const transport = createMockServerHandler(config, emit)
   page.on("close", () => void transport.dispose())
 
+  // The cookie the mock's /sign-in page sets, accepted by the API gate like the server's session cookie.
+  const sessionCookie = "mock-sign-in-session"
+
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url())
 
@@ -377,10 +383,12 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
     }
 
     const password = config.password === undefined ? undefined : resolve(config.password)
+    const cookie = (await route.request().headerValue("cookie")) ?? ""
 
     if (
       password !== undefined &&
-      (await route.request().headerValue("authorization")) !== `Basic ${btoa(`opencode:${password}`)}`
+      (await route.request().headerValue("authorization")) !== `Basic ${btoa(`opencode:${password}`)}` &&
+      !cookie.includes(`${sessionCookie}=signed-in`)
     ) {
       return route.fulfill({
         status: 401,
@@ -390,16 +398,6 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
     }
 
     const directory = url.searchParams.get("directory") ?? url.searchParams.get("location[directory]")
-
-    if (config.schedule && (url.pathname === "/api/schedule" || url.pathname.startsWith("/api/schedule/"))) {
-      const answer = config.schedule({
-        method: route.request().method(),
-        path: url.pathname,
-        body: route.request().postData() ? route.request().postDataJSON() : undefined,
-      })
-
-      return route.fulfill({ status: answer.status, headers: corsHeaders, json: answer.body })
-    }
 
     const resource = url.pathname.slice("/api/".length)
 
@@ -447,6 +445,55 @@ export async function mockOpenCodeServer(page: Page, config: MockServerConfig) {
       body: payload,
     })
   })
+
+  if (config.password !== undefined) {
+    const passwordConfig = config.password
+
+    // Mirrors the server's sign-in page: a GET serves the form, a correct POST sets the session cookie the API
+    // gate accepts, and the redirect returns to the path the app was on.
+    await page.route(`${server}/sign-in*`, (route) => {
+      if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: corsHeaders })
+
+      const url = new URL(route.request().url())
+      const data = new URLSearchParams(route.request().postData() ?? "")
+
+      if (route.request().method() === "POST") {
+        const authorized =
+          data.get("username") === "opencode" && data.get("password") === resolve(passwordConfig)
+
+        if (!authorized) return route.fulfill({ status: 401, headers: corsHeaders, body: "Invalid credentials" })
+
+        const next = data.get("next")
+
+        return route.fulfill({
+          status: 302,
+          headers: {
+            ...corsHeaders,
+            location: next && next.startsWith("/") ? next : "/",
+            "set-cookie": `${sessionCookie}=signed-in; path=/; SameSite=Lax`,
+          },
+        })
+      }
+
+      const next = url.searchParams.get("next") ?? "/"
+
+      return route.fulfill({
+        status: 200,
+        headers: { ...corsHeaders, "content-type": "text/html; charset=utf-8" },
+        body: `<!doctype html>
+<html lang="en">
+<body>
+  <form method="post" action="/sign-in">
+    <label>Username <input name="username" /></label>
+    <label>Password <input name="password" type="password" /></label>
+    <input type="hidden" name="next" value="${next.replace(/"/g, "&quot;")}" />
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>`,
+      })
+    })
+  }
 
   if (config.pairing) {
     const pairing = { ...config.pairing, redeemed: false }
@@ -1012,6 +1059,62 @@ function mockHandlers(
             const filtered = ctx.query.sessionID ? list.filter((item) => item.sessionID === ctx.query.sessionID) : list
 
             return { data: filtered }
+          }),
+        automationCreate: (ctx) =>
+          Effect.suspend(() => {
+            const body = Predicate.isObject(ctx.payload) && !Array.isArray(ctx.payload) ? ctx.payload : {}
+            const list = config.automations ?? []
+            const directory = typeof body.directory === "string" ? body.directory : config.directory
+            const now = Date.now()
+            const row: AutomationInfo = {
+              id: `aut_mock_${list.length + 1}`,
+              name: typeof body.name === "string" ? body.name : "",
+              projectID: location(config, directory).project.id ?? "proj_mock",
+              directory,
+              tz: "UTC",
+              status: "active",
+              runCount: 0,
+              time: { created: now, updated: now },
+              trigger: body.trigger as AutomationInfo["trigger"],
+              action: body.action as AutomationInfo["action"],
+            }
+            if (typeof body.expires === "string") row.expires = body.expires
+            list.push(row)
+            if (!config.automations) config.automations = list
+            config.onAutomationCreate?.({ body, row })
+
+            return Effect.succeed({ data: row })
+          }),
+        automationUpdate: (ctx) =>
+          Effect.suspend(() => {
+            const list = config.automations ?? []
+            const index = list.findIndex((item) => item.id === ctx.params.automationID)
+
+            if (index === -1) return Effect.fail(new MockNotFound({ message: `Automation not found: ${ctx.params.automationID}` }))
+            const body = Predicate.isObject(ctx.payload) && !Array.isArray(ctx.payload) ? ctx.payload : {}
+            const item = list[index]!
+            const trigger = (body.trigger as AutomationInfo["trigger"]) ?? item.trigger
+            const expires =
+              body.expires === null
+                ? undefined
+                : typeof body.expires === "string" && !Number.isNaN(Date.parse(body.expires))
+                  ? Date.parse(body.expires)
+                  : item.expires
+            const updated: AutomationInfo = {
+              ...item,
+              name: typeof body.name === "string" ? body.name : item.name,
+              trigger,
+              action: (body.action as AutomationInfo["action"]) ?? item.action,
+              expires,
+              // A future trigger re-activates, like the server; an event watch keeps its status.
+              status: trigger.type === "event" ? item.status : "active",
+              nextDueAt: trigger.type === "event" ? item.nextDueAt : Date.now() + 3_600_000,
+              time: { ...item.time, updated: Date.now() },
+            }
+            list[index] = updated
+            config.onAutomationUpdate?.({ body, row: updated })
+
+            return Effect.succeed({ data: updated })
           }),
         automationPause: (ctx) =>
           Effect.suspend(() => {

@@ -1,5 +1,5 @@
 import { Route, useParams } from "@solidjs/router"
-import { createMemo, lazy, Show, Suspense, type ParentProps } from "solid-js"
+import { createEffect, createMemo, lazy, Show, Suspense, type ParentProps } from "solid-js"
 import { Match } from "effect"
 import { AutomationSourceProvider } from "@/automations/source"
 import { Home } from "@/home/route"
@@ -7,6 +7,7 @@ import { ServerProvider } from "@/runtime/server/current"
 import { useGlobal } from "@/runtime/server/runtime"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { isServerUnauthorized } from "@/runtime/server/health-machine"
+import { serverSignInUrl } from "@/runtime/server/sign-in"
 import { SessionPanelFrame, SessionRouteFrame } from "@/session/session-frame"
 import { LayoutProvider, useLayout, type LayoutRoute } from "@/shell/state/layout"
 import { SettingsSurfaceProvider, useSettingsSurface } from "@/settings/surface"
@@ -131,6 +132,14 @@ function AppLayout(props: ParentProps) {
 
     return isServerUnauthorized(global.servers.health[ServerConnection.key(only)]) ? only : undefined
   }
+
+  // The lone server that serves this page can send the app back to it after sign-in, so it is the sign-in surface;
+  // the connect screen remains for servers on other origins.
+  createEffect(() => {
+    const only = signedOut()
+    const signInUrl = only ? serverSignInUrl(only) : undefined
+    if (signInUrl) window.location.assign(signInUrl)
+  })
 
   // The layout keeps the side tabs of a limited number of sessions, and of every session open in a shell tab. It is
   // told which those are once the saved shell tabs have loaded.

@@ -191,6 +191,38 @@ test("a remote session whose server signed the app out asks to sign in again, th
   await expect(signedOut).toHaveCount(0)
 })
 
+test("a session whose own server signed the app out signs in through the server's sign-in page", async ({ page }) => {
+  // The app's own server has a password, and the stored one is stale; a second server keeps the app in its layout.
+  await setup(page, {
+    tabs: [],
+    a: { password: "session-token" },
+  })
+  await seed(page, {
+    storage: {
+      "opencode.global.dat:server": {
+        list: [
+          { type: "http", http: { url: SERVER, password: "old-password" } },
+          { type: "http", http: { url: REMOTE_SERVER } },
+        ],
+      },
+    },
+  })
+  await page.goto(sessionHref(sessionA.id))
+
+  const signedOut = page.getByText("Signed out of this server", { exact: true })
+  await expect(signedOut).toBeVisible()
+  await page.getByRole("button", { name: "Sign in again", exact: true }).click()
+
+  // The sign-in goes to the server's own page, which returns to the session it was asked to protect.
+  await expect(page).toHaveURL(/\/sign-in\?next=/)
+  await page.getByLabel("Username", { exact: true }).fill("opencode")
+  await page.getByLabel("Password", { exact: true }).fill("session-token")
+  await page.getByRole("button", { name: "Sign in", exact: true }).click()
+
+  await expectSessionTitle(page, sessionA.title)
+  await expect(signedOut).toHaveCount(0)
+})
+
 // How often the app checks each server's health.
 const SERVER_HEALTH_POLL_MS = 10_000
 

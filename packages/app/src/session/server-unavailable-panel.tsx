@@ -5,6 +5,7 @@ import { Show } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServer } from "@/runtime/server/current"
 import { selectServerVersion } from "@/runtime/server/health-machine"
+import { serverSignInUrl } from "@/runtime/server/sign-in"
 import { type ServerConnection, useServers } from "@/runtime/server/registry"
 
 export function ServerUnavailablePanel(props: { reason: "incompatible" | "unreachable"; onClose?: () => void }) {
@@ -42,8 +43,9 @@ export function ServerUnavailablePanel(props: { reason: "incompatible" | "unreac
 }
 
 /**
- * Shown instead of a session or draft while its server rejects our credentials. Signing in again goes through the same
- * flows as Home: the edit dialog for an HTTP server, the plugin's connect for a contributed one.
+ * Shown instead of a session or draft while its server rejects our credentials. Signing in again goes to the
+ * server's own sign-in page when it serves this page, through the edit dialog for a server on another origin,
+ * and through the plugin's connect for a contributed one.
  */
 export function ServerSignedOutPanel(props: { conn: ServerConnection.Any }) {
   const language = useLanguage()
@@ -60,6 +62,8 @@ export function ServerSignedOutPanel(props: { conn: ServerConnection.Any }) {
     }
 
     if (conn.type !== "http") return
+    const signInUrl = serverSignInUrl(conn)
+    if (signInUrl) return window.location.assign(signInUrl)
     void import("@/servers/connect/dialog").then(({ DialogServer }) =>
       dialog.show(() => <DialogServer mode="edit" server={conn} />),
     )

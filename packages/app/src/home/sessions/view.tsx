@@ -25,7 +25,8 @@ import { Menu } from "@opencode/ui/menu"
 import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { Tooltip } from "@opencode/ui/tooltip"
 import { useLanguage } from "@/runtime/i18n/language"
-import { ServerConnection } from "@/runtime/server/registry"
+import { ServerConnection, useServers } from "@/runtime/server/registry"
+import { serverSignInUrl } from "@/runtime/server/sign-in"
 import { SessionTabAvatarView } from "@/shell/layout/session-tab-avatar"
 import { showToast } from "@/shell/notifications/toast"
 import { sessionLabel } from "@/session/title"
@@ -142,6 +143,17 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
   // Session store updates and date-group moves recreate row components, so the menu, long press and rename live here,
   // keyed by session ID.
   const [rowState, setRowState] = createSignal(INITIAL_HOME_SESSION_ROW_STATE)
+  const servers = useServers()
+
+  // A server that rejected our credentials and serves this page signs the app in through its own sign-in page,
+  // which returns to this view and sets the session cookie the app's fetches then present.
+  const signIn = createMemo(() => {
+    const conn = servers.list.find((item) => ServerConnection.key(item) === props.server)
+    const signInUrl = conn && conn.type === "http" ? serverSignInUrl(conn) : undefined
+
+    return signInUrl ? () => window.location.assign(signInUrl) : undefined
+  })
+
   const [hover, setHover] = createStore<{ sessionID: string | undefined }>({ sessionID: undefined })
   const showLocations = createAltHold(props.desktop, props.onRevealLocations)
   let longPressTimer: ReturnType<typeof setTimeout> | undefined
@@ -303,6 +315,7 @@ export function HomeSessionsView(props: HomeSessionsViewProps) {
                 role="status"
                 title={props.language.t(UNAVAILABLE_TITLE[reason])}
                 onRetry={reason === "offline" ? props.onRetry : undefined}
+                onSignIn={reason === "auth" ? signIn() : undefined}
                 language={props.language}
               />
             )}
@@ -1080,6 +1093,7 @@ function HomeSessionsUnavailable(props: {
   title: string
   description?: string
   onRetry?: () => void
+  onSignIn?: () => void
   language: ReturnType<typeof useLanguage>
 }) {
   return (
@@ -1100,6 +1114,13 @@ function HomeSessionsUnavailable(props: {
         {(onRetry) => (
           <Button variant="neutral" size="normal" onClick={onRetry()}>
             {props.language.t("common.retry")}
+          </Button>
+        )}
+      </Show>
+      <Show when={props.onSignIn}>
+        {(onSignIn) => (
+          <Button variant="neutral" size="normal" onClick={onSignIn()}>
+            {props.language.t("session.error.signedOut.signIn")}
           </Button>
         )}
       </Show>
