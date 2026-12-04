@@ -21,16 +21,20 @@ test.use({ serviceWorkers: "block" })
 
 test("scheduled prompts remain global and can run or edit an existing task", async ({ page }) => {
   const calls: { method: string; path: string; body: unknown }[] = []
+
   const tasks = [
     { id: "task_first", name: "Daily report", prompt: "Prepare report", spec: { kind: "daily", hour: 9, minute: 0 }, session: "reuse", timezone: "UTC", agentId: "build", model: { providerID: "opencode", id: "test" }, directory: "C:/OpenCode/Schedules", enabled: true, runCount: 1, recentRuns: [{ taskID: "task_first", status: "completed", startedAtMs: T0 }] },
     { id: "task_other", name: "Other project", prompt: "Other work", spec: { kind: "daily", hour: 10, minute: 0 }, session: "new", timezone: "UTC", directory: "C:/OpenCode/Other", enabled: false, runCount: 0 },
   ]
+
   const task = page.getByRole("button", { name: /Daily report/ })
   const schedules = page.getByRole("button", { name: "Schedules", exact: true })
   await mockWorkspace(page, {
     name: "Schedules",
     schedule: (request) => {
+
       calls.push(request)
+
       return { status: 200, body: request.method === "GET" ? tasks : tasks[0] }
     },
   })
@@ -43,6 +47,7 @@ test("scheduled prompts remain global and can run or edit an existing task", asy
   await expect.poll(() => calls.some((call) => call.path === "/api/schedule/task_first/run-now" && call.method === "POST")).toBe(true)
   // Home settles its project selection shortly after load, which closes the schedules panel; reopen it
   // when that happened so the edit acts on a panel that stays open.
+
   if ((await schedules.getAttribute("aria-pressed")) !== "true") await schedules.click()
   await expect(task).toBeVisible()
   await task.click()
@@ -80,6 +85,8 @@ test("Home projects, utility rows, search and recent sessions show keyboard focu
 
   const projectButton = projects.getByRole("button", { name: /HomeFocus/ })
 
+  const automations = projects.getByRole("button", { name: "Automations", exact: true })
+
   const settings = projects.getByRole("button", { name: "Settings", exact: true })
 
   const help = projects.getByRole("button", { name: "Help", exact: true })
@@ -98,9 +105,12 @@ test("Home projects, utility rows, search and recent sessions show keyboard focu
     )
     .toBe("solid")
 
-  // The two project row actions come before the utility buttons.
+  // The two project row actions come before the utility buttons, which start with Automations.
   await page.keyboard.press("Tab")
   await page.keyboard.press("Tab")
+  await page.keyboard.press("Tab")
+  await expect(automations).toBeFocused()
+  await expect(automations).toHaveCSS("outline-style", "solid")
   await page.keyboard.press("Tab")
   await expect(settings).toBeFocused()
   await expect(settings).toHaveCSS("outline-style", "solid")
@@ -130,12 +140,17 @@ test("Home projects, utility rows, search and recent sessions show keyboard focu
   await expect(sessionRow).toHaveCSS("outline-offset", "-2px")
 
   await page.setViewportSize({ width: 1280, height: 200 })
-  await expect(viewport).toHaveAttribute("tabindex", "0")
-  await viewport.press("Shift+Tab")
-  await page.keyboard.press("Tab")
-  // The list takes focus so the keyboard can scroll it, without a ring around the whole area.
+  await expect.poll(() => viewport.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+  await expect(viewport).toHaveAttribute("tabindex", "-1")
+  await projects.getByRole("button", { name: "Add project", exact: true }).press("Shift+Tab")
+  await expect(viewport).not.toBeFocused()
+
+  // A click still focuses the list so the keyboard can scroll it, without a ring around the whole area.
+  await viewport.click({ position: { x: 4, y: 4 } })
   await expect(viewport).toBeFocused()
   await expect(viewport).toHaveCSS("outline-style", "none")
+  await page.keyboard.press("PageDown")
+  await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
 })
 
 test("Home keeps the session list in every interface mode", async ({ page }) => {
@@ -237,7 +252,15 @@ test("the session context menu renames, exports, and deletes a Home session", as
   const box = await target.boundingBox()
   await target.click({ button: "right", position: { x: 48, y: 12 } })
   await expect(page).toHaveURL("/")
-  await expect(page.getByRole("menuitem")).toHaveText(["Open", "Open in background", "Rename", "Export…", "Delete…"])
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Open",
+    "Open in background",
+    "Rename",
+    "Regenerate title",
+    "Copy",
+    "Export…",
+    "Delete…",
+  ])
   const menu = await page.locator('[data-component="menu-v2-content"]').boundingBox()
   expect(Math.abs((menu?.x ?? 0) - (box?.x ?? 0) - 48)).toBeLessThan(4)
 
@@ -373,6 +396,31 @@ test("tabbing out of session search closes its results, and tabbing back reopens
   await page.keyboard.press(`${modifier}+f`)
   await expect(search).toBeFocused()
   await expect(panel.getByRole("option")).toContainText(earlier.title)
+})
+
+test("picking a project from the picker in session search clears the search", async ({ page }) => {
+  const earlier = { id: "ses_home_search_scope", title: "Finished earlier" }
+  const workspace = await mockWorkspace(page, { name: "HomeScope", sessions: [earlier] })
+  await seed(page, { usedProjects: { local: [workspace.projectID] } })
+  // Between md and lg the project picker sits inside the search field instead of a projects column.
+  await page.setViewportSize({ width: 900, height: 720 })
+  await page.goto("/")
+  const search = page.getByRole("textbox", { name: /Search sessions/ })
+  const panel = page.locator('[data-component="home-session-search-panel"]')
+  await expect(row(page, earlier.title)).toBeVisible()
+
+  await search.fill("Finished")
+  await expect(panel.getByRole("option")).toContainText(earlier.title)
+  await page.getByRole("button", { name: "Projects", exact: true }).click()
+  await page
+    .getByRole("dialog", { name: "Projects", exact: true })
+    .getByRole("button", { name: /HomeScope/ })
+    .click()
+
+  // The results panel closes with the picker, so a query left in the field would no longer filter anything.
+  await expect(search).toHaveValue("")
+  await expect(search).toHaveAttribute("placeholder", "Search sessions in HomeScope")
+  await expect(row(page, earlier.title)).toBeVisible()
 })
 
 test("Escape cancels an inline rename whose save does not answer", async ({ page }) => {

@@ -13,12 +13,21 @@ import { Schema } from "effect"
 import { Persistence } from "@/runtime/persistence/schema"
 import type { HomeController } from "../model"
 import { createProjectActions } from "./actions"
+import type { HomeAutomationsEntry } from "./view"
+
+export type HomeProjectsUtility = {
+  settings: () => void
+  help: () => void
+  automations?: HomeAutomationsEntry
+  schedules: { open: () => boolean; toggle: () => void }
+}
 
 export const HomeServersSchema = Schema.Struct({
   collapsed: Persistence.record(Persistence.fallback(Schema.Boolean, () => false)),
 })
 
-export function createHomeProjectsController(home: HomeController) {
+// Automations come from the shell's AutomationSource; surfaces mounted without it (pages) leave the entry out.
+export function createHomeProjectsController(home: HomeController, options?: { automations?: HomeAutomationsEntry }) {
   const platform = usePlatform()
 
   const pickDirectory = useDirectoryPicker()
@@ -58,6 +67,17 @@ export function createHomeProjectsController(home: HomeController) {
       onSelect: (result) => home.project.add(conn, homeProjectDirectories(result)),
     })
   }
+
+  const utility: HomeProjectsUtility = {
+    settings: openSettings,
+    help: () => platform.openExternal("https://opencode.ai/desktop-feedback"),
+    schedules: {
+      open: layout.home.schedules.open,
+      toggle: layout.home.schedules.toggle,
+    },
+  }
+
+  if (options?.automations) utility.automations = options.automations
 
   return {
     copy: {
@@ -111,14 +131,7 @@ export function createHomeProjectsController(home: HomeController) {
       canReveal: actions.canReveal,
       reveal: actions.reveal,
     },
-    utility: {
-      settings: openSettings,
-      help: () => platform.openExternal("https://opencode.ai/desktop-feedback"),
-      schedules: {
-        open: layout.home.schedules.open,
-        toggle: layout.home.schedules.toggle,
-      },
-    },
+    utility,
   }
 }
 

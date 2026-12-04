@@ -2,6 +2,7 @@ import { Database } from "@opencode/core/database/database"
 import { V1Migration } from "@opencode/core/database/v1-migration"
 import { App } from "@opencode/core/app"
 import { AppState } from "@opencode/core/app-state"
+import { CodeModeApi } from "@opencode/core/codemode/api"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Node } from "@opencode/util/effect/app-node"
 import { fetchLayer, httpClient, httpFetch } from "@opencode/util/effect/app-node-platform"
@@ -12,6 +13,7 @@ import { FileSystemSearch } from "@opencode/core/filesystem/search"
 import { Credential } from "@opencode/core/credential"
 import { Config } from "@opencode/core/config"
 import { PermissionSaved } from "@opencode/core/permission/saved"
+import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
 import { PtyTicket } from "@opencode/core/pty/ticket"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { ScheduleTask } from "@opencode/core/scheduled-task"
@@ -42,19 +44,26 @@ import { Automation } from "@opencode/core/automation"
 import { PluginUpdate } from "@opencode/core/plugin/update"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
 import { WellKnown } from "@opencode/core/wellknown"
+import { PushList } from "@opencode/core/push/list"
+import { PushSender } from "@opencode/core/push/sender"
+import { PushWatcher } from "@opencode/core/push/watcher"
 import { Workspace } from "@opencode/core/workspace"
+import { WorkspaceConnector } from "@opencode/core/environment/workspace-connector"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { FileWatch } from "@opencode/core/filesystem/file-watch"
-import { HttpRouter } from "effect/http"
+import { HttpEffect, HttpRouter } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { Context, Effect, Layer, Option } from "effect"
+import { Base64 } from "effect/encoding"
 import { Api } from "./api"
 import { ServerAuth } from "./auth"
 import { ServerRateLimit } from "./auth/rate-limit"
 import { ServerSession } from "./auth/session"
 import { signInRoute } from "./sign-in"
+import { SpaceStore } from "./space-store"
 import { CorsConfig } from "./cors"
 import { handlers } from "./handlers"
+import { MachinesFlag } from "./handlers/machine"
 import { authorizationLayer, authorizationRouterMiddleware } from "./middleware/authorization"
 import { schemaErrorLayer } from "./middleware/schema-error"
 import { defectResponseLayer } from "./middleware/defect-response"
@@ -63,10 +72,11 @@ import { layer } from "./location"
 import { formLocationLayer } from "./middleware/form-location"
 import { sessionLocationLayer } from "./middleware/session-location"
 import { ServerInfo } from "./server-info"
-import type { ServerOptions } from "./options"
+import type { EmbeddedRoutesOptions, ServerOptions } from "./options"
 
 const applicationServiceNodes = [
   App.node,
+  CodeModeApi.node,
   Global.node,
   FSUtil.node,
   Database.node,
@@ -91,11 +101,13 @@ const applicationServiceNodes = [
   PluginUpdate.node,
   PermissionSaved.node,
   PtyTicket.node,
+  BrowserTunnelGateway.node,
   Credential.node,
   AppState.node,
   ScheduleTask.node,
   WellKnown.node,
   ServerPairing.node,
+  SpaceStore.node,
   LocationServiceMap.node,
   LocationActivity.node,
   SessionRestart.node,
@@ -108,9 +120,13 @@ const applicationServiceNodes = [
   Workspace.node,
   // The machine list: where a carrier hands over the workers dialing in from other computers.
   Machines.node,
+  MachinesFlag.node,
   // The home's key, which the link's handshake signs with.
   Identity.node,
   FileWatch.node,
+  PushList.node,
+  PushSender.node,
+  PushWatcher.node,
 ] as const
 const applicationServices = LayerNode.group(applicationServiceNodes)
 
@@ -121,13 +137,7 @@ export function createRoutes(
   rateLimit = ServerRateLimit.layer,
 ) {
   return makeRoutes(
-    options.password
-      ? ServerAuth.Config.configLayer({
-          password: Option.some(options.password),
-          username: options.username,
-          ephemeral: options.ephemeral ?? false,
-        })
-      : ServerAuth.Config.layer,
+    options.password ? Option.some(options.password) : Option.none(),
     options,
     serviceURLs,
     overrides,
@@ -136,20 +146,28 @@ export function createRoutes(
   )
 }
 
-type InstanceNode = (
-  replacements: () => LayerNode.Replacements,
-) => LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
+type InstanceNode = LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
 
+/**
+ * The routes without a listener: no Basic auth, so the embedder owns access control. A per-Session `Instance`
+ * provider goes in `overrides` as `Instance.node.replace(...)`.
+ */
 export function createEmbeddedRoutes(
-  options: ServerOptions = {},
+  options: EmbeddedRoutesOptions = {},
   overrides: LayerNode.Replacements = [],
+  /** @deprecated Pass `Instance.node.replace(instances)` first in `overrides`. Removed in the next minor. */
   instances?: InstanceNode,
 ) {
-  return makeRoutes(ServerAuth.Config.configLayer({ password: Option.none() }), options, () => [], overrides, instances)
+  return makeRoutes(
+    Option.none(),
+    options,
+    () => [],
+    instances ? [Instance.node.replace(instances), ...overrides] : overrides,
+  )
 }
 
-function makeRoutes<AuthError, AuthServices>(
-  auth: Layer.Layer<ServerAuth.Config, AuthError, AuthServices>,
+function makeRoutes(
+  password: Option.Option<string>,
   options: ServerOptions,
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
@@ -157,12 +175,40 @@ function makeRoutes<AuthError, AuthServices>(
   instances?: InstanceNode,
   rateLimit = ServerRateLimit.layer,
 ) {
+  const auth = ServerAuth.Config.configLayer({
+    password,
+    username: options.username,
+    ephemeral: options.ephemeral ?? false,
+  })
+  // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
+  // server's own credential, added here after the script handed the request over, so the script never sees it.
+  const credential = Option.map(password, (value) => `Basic ${Base64.encode(`opencode:${value}`)}`)
+  let internal: ((request: Request) => Promise<Response>) | undefined
   const standard: LayerNode.Replacements = [
+    CodeModeApi.node.replace(
+      Layer.succeed(
+        CodeModeApi.Service,
+        CodeModeApi.Service.of({
+          fetch: (request) =>
+            Effect.suspend(() => {
+              const handle = internal
+              if (!handle) return Effect.fail(new Error("The OpenCode API is not ready yet."))
+              if (Option.isSome(credential)) request.headers.set("authorization", credential.value)
+              return Effect.tryPromise({
+                try: () => handle(request),
+                catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+              })
+            }),
+        }),
+      ),
+    ),
     Database.node.replace(Database.configured(options.database)),
+    WorkspaceConnector.node.replace(Workspace.connectorNode),
     PersistentPty.node.replace(PersistentPty.configured(options.pty)),
     Bus.node.replace(Bus.configured({ persist: options.events?.persist })),
     App.node.replace(App.configured(options.app)),
     ModelsDev.node.replace(ModelsDev.configured(options.models)),
+    PushList.node.replace(PushList.configured(options.experimental?.push)),
     httpFetch.replace(fetchLayer(options.fetch)),
     Watcher.node.replace(Watcher.configured({ enabled: options.fs?.filewatcher })),
     FileWatch.node.replace(FileWatch.configured({ enabled: options.fs?.filewatcher })),
@@ -192,15 +238,8 @@ function makeRoutes<AuthError, AuthServices>(
       }),
     ),
   ]
-  const build = (overrides: LayerNode.Replacements) => {
-    const replacements: LayerNode.Replacements = [
-      ...standard,
-      // Private instances resolve this list lazily so they inherit the complete host graph, including the selector.
-      ...(instances ? [Instance.node.replace(instances(() => replacements))] : []),
-      ...overrides,
-    ]
-    return AppNodeBuilder.build(applicationServices, replacements)
-  }
+  const build = (overrides: LayerNode.Replacements) =>
+    AppNodeBuilder.build(applicationServices, [...standard, ...overrides])
   const serviceLayer = options.simulation
     ? Layer.unwrap(
         Effect.gen(function* () {
@@ -248,7 +287,17 @@ function makeRoutes<AuthError, AuthServices>(
         HttpRouter.provideRequest(requestServices),
         Layer.merge(defectResponseLayer),
         Layer.provideMerge(services),
-        Layer.provideMerge(HttpRouter.layer),
+        // MCP server names are path parameters, and clients name servers longer than find-my-way's default 100 characters.
+        Layer.provideMerge(
+          HttpRouter.layer.pipe(Layer.provide(Layer.succeed(HttpRouter.RouterConfig)({ maxParamLength: 512 }))),
+        ),
+        Layer.tap((context) =>
+          Effect.sync(() => {
+            internal = Context.get(context, HttpRouter.HttpRouter)
+              .asHttpEffect()
+              .pipe(HttpEffect.toWebHandlerWith(context))
+          }),
+        ),
       )
       return Layer.merge(api, V1Migration.layer.pipe(Layer.provide(services)))
     }),

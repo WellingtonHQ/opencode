@@ -29,8 +29,8 @@ echo %date% %time% > "%LOCK%"
 rem ============================================================================
 rem Install everything build-all-windows.bat produced:
 rem   1. the CLI binary into %USERPROFILE%\.opencode\bin
-rem   2. the desktop app (runs the NSIS installer; the desktop app must be
-rem      closed first)
+rem   2. the desktop app (runs the NSIS installer; it prompts to close the
+rem      app if it is running)
 rem   3. stop and restart the background server so the phone's web app picks
 rem      up the new interface, then verify it
 rem
@@ -41,8 +41,10 @@ rem   install-all-windows.bat --no-desktop  skip the desktop app install
 rem   install-all-windows.bat --no-restart  skip the server stop and restart
 rem
 rem A running background service is stopped before the CLI file is replaced
-rem (a running exe locks its own file on Windows) and restarted at the end,
-rem unless --no-restart is given.
+rem (a running exe locks its own file on Windows). The desktop app can respawn
+rem the service a moment after a stop, so the stop and the copy retry: this
+rem can run while the desktop app is open. The service is restarted at the
+rem end, unless --no-restart is given.
 rem
 rem Run build-all-windows.bat first. This script installs and restarts; it
 rem builds nothing.
@@ -109,32 +111,40 @@ rem === Stop the running background service ====================================
 rem Stop every serve --service process, not just one: the background service
 rem and the desktop app's bundled CLI can both run one, and a survivor keeps
 rem the old version serving (or locks the CLI file) through the copy below.
-if not defined RESTART_SERVICE goto :service_stop_done
-set "SERVICE_STOPPED="
-for /f "delims=" %%p in ('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } | Select-Object -ExpandProperty ProcessId"') do (
-    echo Stopping the running background service ^(pid %%p^).
-    taskkill /PID %%p /F
-    if errorlevel 1 goto :fail
-    set "SERVICE_STOPPED=1"
-)
-if not defined SERVICE_STOPPED echo No running background service found.
-rem A survivor means something (usually the desktop app) respawned the
-rem service: fail loudly instead of copying over a locked file.
-for /f "delims=" %%r in ('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } | Select-Object -ExpandProperty ProcessId"') do (
-    echo ERROR: a background service ^(pid %%r^) survived the stop.
+rem The desktop app can respawn the service a moment after a stop, so the
+rem stop runs several stop-and-wait passes and the copy below retries it:
+rem running this with the desktop app open is fine.
+set "STOP_PS1=%TEMP%\opencode-stop-service-%RANDOM%-%RANDOM%.ps1"
+> "%STOP_PS1%" echo $w = { Get-CimInstance Win32_Process ^| Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } ^| Select-Object -ExpandProperty ProcessId }
+>> "%STOP_PS1%" echo foreach ($i in 1..4) { $w.Invoke() ^| ForEach-Object { Write-Host ('Stopping the running background service (pid ' + $_ + ').'); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 750 }
+>> "%STOP_PS1%" echo $w.Invoke()
+set "SURVIVORS="
+for /f "delims=" %%s in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%STOP_PS1%"') do set "SURVIVORS=%%s"
+if defined SURVIVORS (
+    echo ERROR: a background service ^(pid %SURVIVORS%^) keeps respawning.
     echo Close the desktop app and re-run.
     goto :fail
 )
-:service_stop_done
 
 rem === 1. Install the CLI =====================================================
+rem A locked copy means the desktop respawned the service in the stop window:
+rem stop again and retry instead of failing.
 if not exist "%USERPROFILE%\.opencode\bin" mkdir "%USERPROFILE%\.opencode\bin" || goto :fail
-copy /y "%CLI_BIN%" "%USERPROFILE%\.opencode\bin\" || (
-    echo ERROR: could not copy the CLI into %USERPROFILE%\.opencode\bin.
-    echo A running process may be locking the file. Stop the service and the
-    echo desktop app, then re-run.
-    goto :fail
-)
+set /a COPY_ATTEMPT=0
+:copy_cli
+set /a COPY_ATTEMPT+=1
+copy /y "%CLI_BIN%" "%USERPROFILE%\.opencode\bin\" >nul 2>&1
+if not errorlevel 1 goto :copy_done
+if %COPY_ATTEMPT% geq 3 goto :copy_fail
+echo The CLI file is locked ^(copy attempt %COPY_ATTEMPT%^); stopping the service and retrying.
+for /f "delims=" %%s in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%STOP_PS1%"') do rem
+goto :copy_cli
+:copy_fail
+echo ERROR: could not copy the CLI into %USERPROFILE%\.opencode\bin.
+echo A running process keeps locking the file. Close the desktop app and re-run.
+goto :fail
+:copy_done
+del "%STOP_PS1%" >nul 2>nul
 echo CLI installed: %USERPROFILE%\.opencode\bin\opencode.exe
 echo %PATH% | findstr /i "%USERPROFILE%\.opencode\bin" >nul
 if errorlevel 1 (
@@ -216,9 +226,11 @@ goto :done
 
 :done
 del "%LOCK%" >nul 2>nul
+del "%STOP_PS1%" >nul 2>nul
 endlocal
 exit /b 0
 
 :fail
 del "%LOCK%" >nul 2>nul
+del "%STOP_PS1%" >nul 2>nul
 exit /b 1

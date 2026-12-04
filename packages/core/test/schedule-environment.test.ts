@@ -1,12 +1,12 @@
 import { expect } from "bun:test"
-import { ai, LLMClient, type LLMRequest } from "@opencode/ai/effect"
+import { ai, type LLMRequest } from "@opencode/ai/effect"
 import { TestLLM } from "@opencode/ai/testing"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { ConfigVariable } from "@opencode/core/config/variable"
 import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { EnvironmentVariables } from "@opencode/core/environment-variables"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
@@ -32,7 +32,8 @@ import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
 import { testEffect } from "./lib/effect"
 
-const it = testEffect(TestLLM.testLayer())
+const llmLayer = TestLLM.testLayer()
+const it = testEffect(llmLayer)
 const selection = { providerID: Provider.ID.make("schedule-gateway"), id: Model.ID.make("test-model") }
 const keys = {
   inherited: "fixture-inherited-stale",
@@ -114,7 +115,7 @@ const assertBearer = (request: LLMRequest | undefined, key: string) =>
       method: "POST",
       url: "https://gateway.invalid/v1/chat/completions",
       body: "{}",
-      headers: Headers.fromInput(request.model.options?.headers),
+      headers: Headers.fromInput(request.model.options?.http?.headers),
     })
     expect(headers.authorization).toBe(`Bearer ${key}`)
   })
@@ -249,7 +250,7 @@ for (const input of [
                 }),
               ),
               InstructionDiscovery.node.replace(InstructionDiscovery.configured({ project: false, global: false })),
-              llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+              aiClient.replace(llmLayer),
             ],
           ),
         ),
@@ -402,13 +403,13 @@ it.live("resolves only effective credential references across documents, models 
             const resolved = yield* resolver.resolve(ref)
             if (!resolved) throw new Error(`Expected model for ${item.name}`)
             if (item.configuredHeaders)
-              expect(Headers.fromInput(resolved.model.options?.headers)).toMatchObject(item.configuredHeaders)
+              expect(Headers.fromInput(resolved.model.options?.http?.headers)).toMatchObject(item.configuredHeaders)
             const headers = yield* resolved.model.route.auth.apply({
               request: ai.request({ model: resolved.model, prompt: "Check credential precedence" }),
               method: "POST",
               url: "https://gateway.invalid/v1/chat/completions",
               body: "{}",
-              headers: Headers.fromInput(resolved.model.options?.headers),
+              headers: Headers.fromInput(resolved.model.options?.http?.headers),
             })
             if (!item.authorization) throw new Error(`Expected authorization fixture for ${item.name}`)
             expect(headers.authorization).toBe(item.authorization)

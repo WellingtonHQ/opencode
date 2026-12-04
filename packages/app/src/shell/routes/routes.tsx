@@ -1,12 +1,14 @@
 import { Route, useParams } from "@solidjs/router"
 import { createMemo, lazy, Show, Suspense, type ParentProps } from "solid-js"
+import { Match } from "effect"
+import { AutomationSourceProvider } from "@/automations/source"
 import { Home } from "@/home/route"
 import { ServerProvider } from "@/runtime/server/current"
 import { useGlobal } from "@/runtime/server/runtime"
 import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { isServerUnauthorized } from "@/runtime/server/health-machine"
 import { SessionPanelFrame, SessionRouteFrame } from "@/session/session-frame"
-import { LayoutProvider, useLayout } from "@/shell/state/layout"
+import { LayoutProvider, useLayout, type LayoutRoute } from "@/shell/state/layout"
 import { SettingsSurfaceProvider, useSettingsSurface } from "@/settings/surface"
 import { useTabs } from "@/shell/tabs/tabs"
 import { AutoApproveSync } from "@/runtime/server/auto-approve"
@@ -24,15 +26,19 @@ const DraftRoute = lazy(() => import("@/new-session/route").then((module) => ({ 
 
 const SettingsScreen = lazy(() => import("@/settings/shell").then((module) => ({ default: module.SettingsScreen })))
 
+const AutomationsScreen = lazy(() =>
+  import("@/automations/route").then((module) => ({ default: module.AutomationsScreen })),
+)
+
 const ConnectServerScreen = lazy(() =>
   import("@/servers/connect/screen").then((module) => ({ default: module.ConnectServerScreen })),
 )
 
 // The dev server and Beta only. Both are fixed at build time, so other builds, prod included, drop the import and never
-// contain the lab, its stories or knobs. Beta loads it as its own chunk, only when /components opens.
-const ComponentsLab =
+// contain the lab, its pages or knobs. Beta loads it as its own chunk, only when /components opens.
+const Lab =
   import.meta.env.DEV || import.meta.env.VITE_OPENCODE_CHANNEL === "beta"
-    ? lazy(() => import("@/components-lab/lab"))
+    ? lazy(() => import("@/lab/lab"))
     : undefined
 
 const TargetSessionRouteContent = lazy(() =>
@@ -46,6 +52,8 @@ export function preloadRoute(url: string) {
 
   if (pathname === "/settings") return SettingsScreen.preload().then(() => undefined)
 
+  if (pathname === "/automations") return AutomationsScreen.preload().then(() => undefined)
+
   if (/^\/server\/[^/]+\/session\/[^/]+$/.test(pathname))
     return TargetSessionRouteContent.preload().then(() => undefined)
 
@@ -56,6 +64,7 @@ export function AppRoutes() {
   return (
     <Route component={AppLayout}>
       <Route path="/" component={Home} />
+      <Route path="/automations" component={AutomationsScreen} />
       <Route path="/settings" component={SettingsScreen} />
       <Route
         path="/server/:serverKey/session/:id"
@@ -76,7 +85,7 @@ export function AppRoutes() {
         )}
       />
       <Route path="/new-session" component={DraftRoute} />
-      {ComponentsLab && <Route path="/components" component={ComponentsLab} />}
+      {Lab && <Route path="/components" component={Lab} />}
     </Route>
   )
 }
@@ -132,7 +141,9 @@ function AppLayout(props: ParentProps) {
       <LayoutProvider open={open}>
         <SettingsSurfaceProvider>
           <PluginAttachment>
-            <AppShell>{props.children}</AppShell>
+            <AutomationSourceProvider>
+              <AppShell>{props.children}</AppShell>
+            </AutomationSourceProvider>
           </PluginAttachment>
         </SettingsSurfaceProvider>
       </LayoutProvider>
@@ -150,12 +161,16 @@ function AppShell(props: ParentProps) {
   const currentServer = createMemo(() => {
     const current = layout.route()
     const route = current.type === "settings" ? settings.route() : current
-    const key =
-      route.type === "session"
-        ? route.server
-        : route.type === "draft"
-          ? tabs.store.find((item) => item.type === "draft" && item.draftID === route.draftID)?.server
-          : layout.home.selection().server
+
+    const key = Match.type<LayoutRoute>()
+      .pipe(
+        Match.when({ type: "session" }, (r) => r.server),
+        Match.when({ type: "draft" }, (r) =>
+          tabs.store.find((item) => item.type === "draft" && item.draftID === r.draftID)?.server,
+        ),
+        Match.orElse(() => layout.home.selection().server),
+      )(route)
+
     const selected = global.servers.list().find((conn) => ServerConnection.key(conn) === key)
 
     return selected ?? servers.list[0]

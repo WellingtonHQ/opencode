@@ -1,6 +1,7 @@
 export * as ServerProcess from "./process"
 
 import { NodeHttpServer } from "@effect/platform-node"
+import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
 import { Bus } from "@opencode/core/bus"
 import { Database } from "@opencode/core/database/database"
 import { SessionRestart } from "@opencode/core/session/execution/restart"
@@ -9,6 +10,7 @@ import { SessionSearchBuild } from "@opencode/core/session/search-build"
 import { InstallationEvent } from "@opencode/schema/installation-event"
 import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
 import { hasPersistentPtyConnectTicketURL } from "@opencode/protocol/groups/persistent-pty"
+import { hasBrowserTunnelUpgrade } from "@opencode/protocol/groups/experimental/browser-tunnel"
 import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
@@ -79,6 +81,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     ServerAuth.Config.of({ password: Option.some(password), username: options.username ?? "opencode", ephemeral: options.ephemeral ?? false }),
     status,
     application,
+    machinesFlag,
     options.app?.version ?? "unknown",
     urls,
     Global.Path.tmp,
@@ -134,6 +137,12 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     }
     yield* Effect.forkIn(Context.get(context, Automation.Service).run, applicationScope)
     yield* Effect.forkIn(Context.get(context, SessionSearchBuild.Service).run, applicationScope)
+    const boundAddress = bound.server.address()
+    if (boundAddress && typeof boundAddress !== "string") {
+      const gateway = Context.get(context, BrowserTunnelGateway.Service)
+      yield* gateway.addReservedLocalPort(boundAddress.port)
+      yield* Scope.addFinalizer(applicationScope, gateway.removeReservedLocalPort(boundAddress.port))
+    }
     yield* Ref.set(machinesFlag, yield* machinesEnabled.pipe(Effect.provide(context)))
     const api = Context.get(context, HttpRouter.HttpRouter).asHttpEffect()
     const frontend = transform ? transform(api) : api
@@ -229,6 +238,7 @@ function dispatch(
   auth: ServerAuth.Info,
   status: Status.Interface,
   application: Ref.Ref<Option.Option<App>>,
+  machinesFlag: Ref.Ref<Effect.Effect<boolean>>,
   version: string,
   urls: () => ReadonlyArray<string>,
   tmp: string,
@@ -239,6 +249,7 @@ function dispatch(
     const url = new URL(request.url, "http://localhost")
     const state = yield* status.current
     const app = yield* Ref.get(application)
+    const machines = yield* Ref.get(machinesFlag)
     const ready = state.type === "ready" && Option.isSome(app)
     if (ready) return yield* app.value
     if (isPublicAuthPath(request.method, url.pathname)) return unavailable(state)
@@ -247,7 +258,19 @@ function dispatch(
       if (!result.authorized) return unauthorizedResponse(request, result.retryAfter)
       return yield* infoResponse(status, version, urls, tmp)
     }
-    if (!isPairingConnectURL(url) && !result.authorized) return unauthorizedResponse(request, result.retryAfter)
+    if (
+      !isPairingConnectURL(url) &&
+      (!ready ||
+        (!hasPtyConnectTicketURL(url) &&
+          !hasPersistentPtyConnectTicketURL(url) &&
+          !hasMcpClientTicketURL(url) &&
+          !hasBrowserTunnelUpgrade(request) &&
+          // With machines off the link's path is an unknown route, and gets this 401 like one.
+          !(isMachineLinkUpgrade(request) && (yield* machines)))) &&
+      !result.authorized
+    )
+      return unauthorizedResponse(request, result.retryAfter)
+    if (ready) return yield* app.value
     return unavailable(state)
   })
 }

@@ -9,6 +9,7 @@ import {
 } from "@opencode/protocol/groups/persistent-pty"
 import { MCP_CLIENT_PATH, hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { isPairingConnectURL, PAIRING_CONNECT_PATH } from "@opencode/protocol/groups/server"
+import { BROWSER_TUNNEL_PATH, hasBrowserTunnelUpgrade } from "@opencode/protocol/groups/experimental/browser-tunnel"
 import { Clock, Effect, Layer, Redacted } from "effect"
 import { isWebSocketUpgrade, MACHINE_LINK_PATH } from "@opencode/protocol/groups/machine"
 import { Base64 } from "effect/encoding"
@@ -186,6 +187,9 @@ export const authorizationLayer = Layer.effect(
           return yield* effect
         // Machine links authenticate their own handshake before carrying traffic.
         if (route.route.path === MACHINE_LINK_PATH && isWebSocketUpgrade(request)) return yield* effect
+        // Browser stream tunnel upgrades authenticate with a short-lived, single-use attachment-bound ticket
+        // in the x-opencode-browser-ticket header, consumed atomically by the handler.
+        if (route.route.path === BROWSER_TUNNEL_PATH && hasBrowserTunnelUpgrade(request)) return yield* effect
         const result = yield* authorizedRequest(request, config, rateLimit, database.db)
         if (result.authorized) return yield* effect
         yield* HttpEffect.appendPreResponseHandler((_request, response) =>

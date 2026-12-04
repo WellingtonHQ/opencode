@@ -1,25 +1,20 @@
 import { expect } from "bun:test"
 import path from "path"
-import { LanguageModel, LLMClient } from "@opencode/ai/effect"
+import { LanguageModel } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols/openai-chat"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Command } from "@opencode/core/command"
 import { Config } from "@opencode/core/config"
-import { Credential } from "@opencode/core/credential"
-import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Watcher } from "@opencode/core/filesystem/watcher"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
-import { InstructionEntry } from "@opencode/core/session/instruction-entry"
 import { Location } from "@opencode/core/location"
-import { KV } from "@opencode/core/kv"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
-import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Provider } from "@opencode/core/provider"
@@ -30,14 +25,12 @@ import { SessionExecution } from "@opencode/core/session/execution"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
 import { Tool } from "@opencode/core/tool"
 import { ScheduleTools } from "@opencode/core/tool/plugin/schedule"
-import { Worktree } from "@opencode/core/worktree"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { AbsolutePath } from "@opencode/schema/schema"
 import { Schedule } from "@opencode/schema/scheduled-task"
 import { SessionInbox } from "@opencode/schema/session-inbox"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Clock, DateTime, Deferred, Effect, Layer, Schema } from "effect"
 import { offlineModels } from "./fixture/models"
@@ -134,7 +127,8 @@ const output = (result: Tool.NormalizedResult) => {
   return Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))(value.output)
 }
 
-const integration = testEffect(TestLLM.testLayer())
+const llmLayer = TestLLM.testLayer()
+const integration = testEffect(llmLayer)
 
 integration.live("Session.command runs /schedule through the runner and Code Mode before confirming the saved task", () =>
   Effect.gen(function* () {
@@ -253,7 +247,7 @@ integration.live("Session.command runs /schedule through the runner and Code Mod
           Watcher.node.replace(Watcher.configured({ enabled: false })),
           Config.node.replace(Config.configured({ project: false, global: false })),
           InstructionDiscovery.node.replace(InstructionDiscovery.configured({ project: false, global: false })),
-          llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+          aiClient.replace(llmLayer),
           SessionRunnerModel.node.replace(
             Layer.succeed(SessionRunnerModel.Service, {
               select: () => Effect.succeed({ info: Model.Info.default(providerID, modelID), variant: undefined }),
@@ -482,25 +476,10 @@ denied.live("schedule_create enforces its leaf permission even when the tool is 
 )
 
 const projects = testEffect(
-  AppNodeBuilder.build(
-    LayerNode.group([
-      Database.node,
-      Bus.node,
-      Credential.node,
-      InstructionEntry.node,
-      KV.node,
-      Session.node,
-      PersistentPty.node,
-      Worktree.node,
-      ScheduleTask.node,
-      LocationServiceMap.node,
-      FSUtil.node,
-    ]),
-    [
-      offlineModels,
-      Watcher.node.replace(Watcher.testLayer),
-      Permission.node.replace(permissionLayer({ assert: () => Effect.void })),
-    ],
+  makePluginTestLayer(
+    permissionLayer({ assert: () => Effect.void }),
+    undefined,
+    [offlineModels, Watcher.node.replace(Watcher.testLayer)],
   ),
 )
 
