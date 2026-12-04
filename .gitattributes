@@ -28,3 +28,5 @@ packages/core/src/plugin/skill/opencode/** text eol=lf
 packages/httpapi-codegen/test/generated/*.ts text eol=lf
 # The site tests compare source text and humans.txt byte for byte, so Windows checkouts keep LF.
 services/site/** text=auto eol=lf
+# cmd.exe misparses LF-only batch files (phantom tokens like ".)" in parenthesized blocks), so Windows checkouts get CRLF.
+*.bat text eol=crlf

@@ -116,7 +116,8 @@ rem stop runs several stop-and-wait passes and the copy below retries it:
 rem running this with the desktop app open is fine.
 set "STOP_PS1=%TEMP%\opencode-stop-service-%RANDOM%-%RANDOM%.ps1"
 > "%STOP_PS1%" echo $w = { Get-CimInstance Win32_Process ^| Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } ^| Select-Object -ExpandProperty ProcessId }
->> "%STOP_PS1%" echo foreach ($i in 1..4) { $w.Invoke() ^| ForEach-Object { Write-Host ('Stopping the running background service (pid ' + $_ + ').'); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 750 }
+rem The stop script must keep stdout machine-readable: for /f captures it into %SURVIVORS%, so human messages go to stderr.
+>> "%STOP_PS1%" echo foreach ($i in 1..4) { $w.Invoke() ^| ForEach-Object { [Console]::Error.WriteLine('Stopping the running background service (pid ' + $_ + ').'); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 750 }
 >> "%STOP_PS1%" echo $w.Invoke()
 set "SURVIVORS="
 for /f "delims=" %%s in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%STOP_PS1%"') do set "SURVIVORS=%%s"
@@ -148,8 +149,8 @@ del "%STOP_PS1%" >nul 2>nul
 echo CLI installed: %USERPROFILE%\.opencode\bin\opencode.exe
 echo %PATH% | findstr /i "%USERPROFILE%\.opencode\bin" >nul
 if errorlevel 1 (
-    echo WARNING: %USERPROFILE%\.opencode\bin is not in your PATH. Add it to
-    echo run "opencode" from any terminal.
+    echo WARNING: %USERPROFILE%\.opencode\bin is not in your PATH.
+    echo Add the directory to your PATH to run "opencode" from any terminal
 )
 
 rem === 2. Install the desktop app ============================================
