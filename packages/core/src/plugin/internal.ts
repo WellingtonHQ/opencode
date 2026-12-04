@@ -60,7 +60,6 @@ import { Ripgrep } from "../ripgrep.js"
 import { RipgrepBinary } from "../ripgrep/binary.js"
 import { Automation } from "../automation.js"
 import { Session } from "../session.js"
-import { ScheduleTask } from "../scheduled-task.js"
 import { SessionCompaction } from "../session/compaction.js"
 import { SessionInstructions } from "../session/instructions.js"
 import { SessionSearch } from "../session/search.js"
@@ -88,7 +87,6 @@ import { QuestionTool } from "../tool/plugin/question.js"
 import { ReadTool } from "../tool/plugin/read.js"
 import { ArtifactTools } from "../tool/plugin/artifact.js"
 import { AutomationTools } from "../tool/plugin/automation.js"
-import { ScheduleTools } from "../tool/plugin/schedule.js"
 import { SessionInterruptTool } from "../tool/plugin/session-interrupt.js"
 import { SessionSearchTools } from "../tool/plugin/session-search.js"
 import { ShellTool } from "../tool/plugin/shell.js"
@@ -178,7 +176,6 @@ const nodes = [
   RipgrepBinary.node,
   Automation.node,
   Session.node,
-  ScheduleTask.node,
   SessionCompaction.node,
   SessionInstructions.node,
   SessionSearch.node,
@@ -240,7 +237,6 @@ const pre = [
   ReadTool.Plugin,
   ArtifactTools.Plugin,
   AutomationTools.Plugin,
-  ScheduleTools.Plugin,
   CdTool.Plugin,
   MachineTools.Plugin,
   SessionInterruptTool.Plugin,

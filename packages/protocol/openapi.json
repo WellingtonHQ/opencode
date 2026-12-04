@@ -8773,1004 +8773,6 @@
         "summary": "List pending forms"
       }
     },
-    "/api/schedule": {
-      "get": {
-        "tags": ["schedule"],
-        "operationId": "v2.schedule.list",
-        "parameters": [],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": {
-                        "$ref": "#/components/schemas/ScheduledTask.ID"
-                      },
-                      "name": {
-                        "type": "string"
-                      },
-                      "prompt": {
-                        "type": "string"
-                      },
-                      "spec": {
-                        "$ref": "#/components/schemas/ScheduledTask.Spec"
-                      },
-                      "session": {
-                        "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                      },
-                      "timezone": {
-                        "type": "string"
-                      },
-                      "agentId": {
-                        "$ref": "#/components/schemas/Agent.ID"
-                      },
-                      "model": {
-                        "$ref": "#/components/schemas/Model.Ref"
-                      },
-                      "directory": {
-                        "$ref": "#/components/schemas/AbsolutePath"
-                      },
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "nextRunAtMs": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "lastRunAtMs": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "lastSessionId": {
-                        "$ref": "#/components/schemas/Session.ID"
-                      },
-                      "lastError": {
-                        "type": "string"
-                      },
-                      "runCount": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 9007199254740991
-                      },
-                      "recentRuns": {
-                        "anyOf": [
-                          {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "taskID": {
-                                  "$ref": "#/components/schemas/ScheduledTask.ID"
-                                },
-                                "sessionID": {
-                                  "$ref": "#/components/schemas/Session.ID"
-                                },
-                                "status": {
-                                  "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-                                },
-                                "startedAtMs": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                },
-                                "finishedAtMs": {
-                                  "type": "integer",
-                                  "minimum": 0,
-                                  "maximum": 9007199254740991
-                                },
-                                "errorText": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": ["taskID", "status", "startedAtMs"],
-                              "additionalProperties": false
-                            }
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                    "additionalProperties": false
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Retrieve all scheduled tasks.",
-        "summary": "List scheduled tasks"
-      },
-      "post": {
-        "tags": ["schedule"],
-        "operationId": "v2.schedule.create",
-        "parameters": [],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "$ref": "#/components/schemas/ScheduledTask.ID"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "prompt": {
-                      "type": "string"
-                    },
-                    "spec": {
-                      "$ref": "#/components/schemas/ScheduledTask.Spec"
-                    },
-                    "session": {
-                      "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                    },
-                    "timezone": {
-                      "type": "string"
-                    },
-                    "agentId": {
-                      "$ref": "#/components/schemas/Agent.ID"
-                    },
-                    "model": {
-                      "$ref": "#/components/schemas/Model.Ref"
-                    },
-                    "directory": {
-                      "$ref": "#/components/schemas/AbsolutePath"
-                    },
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "nextRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastSessionId": {
-                      "$ref": "#/components/schemas/Session.ID"
-                    },
-                    "lastError": {
-                      "type": "string"
-                    },
-                    "runCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "recentRuns": {
-                      "anyOf": [
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "taskID": {
-                                "$ref": "#/components/schemas/ScheduledTask.ID"
-                              },
-                              "sessionID": {
-                                "$ref": "#/components/schemas/Session.ID"
-                              },
-                              "status": {
-                                "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-                              },
-                              "startedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "finishedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "errorText": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["taskID", "status", "startedAtMs"],
-                            "additionalProperties": false
-                          }
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "ScheduleLimitExceededError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleLimitExceededErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Create a scheduled task and compute its first next run time.",
-        "summary": "Create scheduled task",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "prompt": {
-                    "type": "string"
-                  },
-                  "spec": {
-                    "$ref": "#/components/schemas/ScheduledTask.Spec"
-                  },
-                  "session": {
-                    "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                  },
-                  "timezone": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "agentId": {
-                    "$ref": "#/components/schemas/Agent.ID"
-                  },
-                  "model": {
-                    "$ref": "#/components/schemas/Model.Ref"
-                  },
-                  "directory": {
-                    "$ref": "#/components/schemas/AbsolutePath"
-                  }
-                },
-                "required": ["prompt", "spec", "directory"],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": true
-        }
-      }
-    },
-    "/api/schedule/{scheduleID}": {
-      "get": {
-        "tags": ["schedule"],
-        "operationId": "v2.schedule.get",
-        "parameters": [
-          {
-            "name": "scheduleID",
-            "in": "path",
-            "schema": {
-              "$ref": "#/components/schemas/ScheduledTask.ID"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "$ref": "#/components/schemas/ScheduledTask.ID"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "prompt": {
-                      "type": "string"
-                    },
-                    "spec": {
-                      "$ref": "#/components/schemas/ScheduledTask.Spec"
-                    },
-                    "session": {
-                      "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                    },
-                    "timezone": {
-                      "type": "string"
-                    },
-                    "agentId": {
-                      "$ref": "#/components/schemas/Agent.ID"
-                    },
-                    "model": {
-                      "$ref": "#/components/schemas/Model.Ref"
-                    },
-                    "directory": {
-                      "$ref": "#/components/schemas/AbsolutePath"
-                    },
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "nextRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastSessionId": {
-                      "$ref": "#/components/schemas/Session.ID"
-                    },
-                    "lastError": {
-                      "type": "string"
-                    },
-                    "runCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "recentRuns": {
-                      "anyOf": [
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "taskID": {
-                                "$ref": "#/components/schemas/ScheduledTask.ID"
-                              },
-                              "sessionID": {
-                                "$ref": "#/components/schemas/Session.ID"
-                              },
-                              "status": {
-                                "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-                              },
-                              "startedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "finishedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "errorText": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["taskID", "status", "startedAtMs"],
-                            "additionalProperties": false
-                          }
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "ScheduleNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleNotFoundErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Retrieve one scheduled task by ID.",
-        "summary": "Get scheduled task"
-      },
-      "patch": {
-        "tags": ["schedule"],
-        "operationId": "v2.schedule.update",
-        "parameters": [
-          {
-            "name": "scheduleID",
-            "in": "path",
-            "schema": {
-              "$ref": "#/components/schemas/ScheduledTask.ID"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "$ref": "#/components/schemas/ScheduledTask.ID"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "prompt": {
-                      "type": "string"
-                    },
-                    "spec": {
-                      "$ref": "#/components/schemas/ScheduledTask.Spec"
-                    },
-                    "session": {
-                      "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                    },
-                    "timezone": {
-                      "type": "string"
-                    },
-                    "agentId": {
-                      "$ref": "#/components/schemas/Agent.ID"
-                    },
-                    "model": {
-                      "$ref": "#/components/schemas/Model.Ref"
-                    },
-                    "directory": {
-                      "$ref": "#/components/schemas/AbsolutePath"
-                    },
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "nextRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastSessionId": {
-                      "$ref": "#/components/schemas/Session.ID"
-                    },
-                    "lastError": {
-                      "type": "string"
-                    },
-                    "runCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "recentRuns": {
-                      "anyOf": [
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "taskID": {
-                                "$ref": "#/components/schemas/ScheduledTask.ID"
-                              },
-                              "sessionID": {
-                                "$ref": "#/components/schemas/Session.ID"
-                              },
-                              "status": {
-                                "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-                              },
-                              "startedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "finishedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "errorText": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["taskID", "status", "startedAtMs"],
-                            "additionalProperties": false
-                          }
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "ScheduleNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleNotFoundErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Update one or more fields of a scheduled task; recomputes the next run when the spec changes.",
-        "summary": "Update scheduled task",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "prompt": {
-                    "type": "string"
-                  },
-                  "spec": {
-                    "$ref": "#/components/schemas/ScheduledTask.Spec"
-                  },
-                  "session": {
-                    "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                  },
-                  "timezone": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "agentId": {
-                    "$ref": "#/components/schemas/Agent.ID"
-                  },
-                  "model": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/Model.Ref"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "directory": {
-                    "$ref": "#/components/schemas/AbsolutePath"
-                  },
-                  "enabled": {
-                    "type": "boolean"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": true
-        }
-      },
-      "delete": {
-        "tags": ["schedule"],
-        "operationId": "v2.schedule.remove",
-        "parameters": [
-          {
-            "name": "scheduleID",
-            "in": "path",
-            "schema": {
-              "$ref": "#/components/schemas/ScheduledTask.ID"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "$ref": "#/components/schemas/ScheduledTask.ID"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "prompt": {
-                      "type": "string"
-                    },
-                    "spec": {
-                      "$ref": "#/components/schemas/ScheduledTask.Spec"
-                    },
-                    "session": {
-                      "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                    },
-                    "timezone": {
-                      "type": "string"
-                    },
-                    "agentId": {
-                      "$ref": "#/components/schemas/Agent.ID"
-                    },
-                    "model": {
-                      "$ref": "#/components/schemas/Model.Ref"
-                    },
-                    "directory": {
-                      "$ref": "#/components/schemas/AbsolutePath"
-                    },
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "nextRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastSessionId": {
-                      "$ref": "#/components/schemas/Session.ID"
-                    },
-                    "lastError": {
-                      "type": "string"
-                    },
-                    "runCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "recentRuns": {
-                      "anyOf": [
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "taskID": {
-                                "$ref": "#/components/schemas/ScheduledTask.ID"
-                              },
-                              "sessionID": {
-                                "$ref": "#/components/schemas/Session.ID"
-                              },
-                              "status": {
-                                "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-                              },
-                              "startedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "finishedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "errorText": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["taskID", "status", "startedAtMs"],
-                            "additionalProperties": false
-                          }
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "ScheduleNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleNotFoundErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Remove a scheduled task and return the removed record.",
-        "summary": "Remove scheduled task"
-      }
-    },
-    "/api/schedule/{scheduleID}/run-now": {
-      "post": {
-        "tags": ["schedule"],
-        "operationId": "v2.schedule.runNow",
-        "parameters": [
-          {
-            "name": "scheduleID",
-            "in": "path",
-            "schema": {
-              "$ref": "#/components/schemas/ScheduledTask.ID"
-            },
-            "required": true
-          }
-        ],
-        "security": [],
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "$ref": "#/components/schemas/ScheduledTask.ID"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "prompt": {
-                      "type": "string"
-                    },
-                    "spec": {
-                      "$ref": "#/components/schemas/ScheduledTask.Spec"
-                    },
-                    "session": {
-                      "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                    },
-                    "timezone": {
-                      "type": "string"
-                    },
-                    "agentId": {
-                      "$ref": "#/components/schemas/Agent.ID"
-                    },
-                    "model": {
-                      "$ref": "#/components/schemas/Model.Ref"
-                    },
-                    "directory": {
-                      "$ref": "#/components/schemas/AbsolutePath"
-                    },
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "nextRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastRunAtMs": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "lastSessionId": {
-                      "$ref": "#/components/schemas/Session.ID"
-                    },
-                    "lastError": {
-                      "type": "string"
-                    },
-                    "runCount": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "recentRuns": {
-                      "anyOf": [
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "taskID": {
-                                "$ref": "#/components/schemas/ScheduledTask.ID"
-                              },
-                              "sessionID": {
-                                "$ref": "#/components/schemas/Session.ID"
-                              },
-                              "status": {
-                                "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-                              },
-                              "startedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "finishedAtMs": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 9007199254740991
-                              },
-                              "errorText": {
-                                "type": "string"
-                              }
-                            },
-                            "required": ["taskID", "status", "startedAtMs"],
-                            "additionalProperties": false
-                          }
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "InvalidRequestError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "UnauthorizedError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "ScheduleNotFoundError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ScheduleNotFoundErrorEncoded"
-                }
-              }
-            }
-          }
-        },
-        "description": "Run one scheduled task immediately regardless of its enabled state or next run time.",
-        "summary": "Run scheduled task now"
-      }
-    },
     "/global/permissions/auto-approve": {
       "get": {
         "tags": ["global"],
@@ -11660,7 +10662,6 @@
                     "credential.updated",
                     "credential.switched",
                     "integration.updated",
-                    "schedule.changed",
                     "provider.updated",
                     "model.updated",
                     "agent.updated",
@@ -11774,7 +10775,6 @@
                           "credential.updated",
                           "credential.switched",
                           "integration.updated",
-                          "schedule.changed",
                           "provider.updated",
                           "model.updated",
                           "agent.updated",
@@ -14750,6 +13750,101 @@
         },
         "description": "Run an active timer automation once now. Its schedule stays as it was, so it still runs at its next slot. Event automations run only when their event arrives. Experimental: may change without compatibility guarantees. Set automations to false in the directory's config to disable access.",
         "summary": "Run automation now"
+      }
+    },
+    "/api/experimental/automation/{automationID}/update": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.automation.update",
+        "parameters": [
+          {
+            "name": "automationID",
+            "in": "path",
+            "schema": {
+              "$ref": "#/components/schemas/Automation.ID"
+            },
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Automation.Info"
+                    }
+                  },
+                  "required": ["data"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidRequestErrorEncoded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UnauthorizedError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnauthorizedErrorEncoded"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenErrorEncoded"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "AutomationNotFoundError | SessionNotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/AutomationNotFoundErrorEncoded"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SessionNotFoundErrorEncoded"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Replace an automation's name, trigger, action, and expiry. The action type cannot change, and an event automation keeps its trigger. A future trigger re-activates a paused or completed automation. Experimental: may change without compatibility guarantees. Set automations to false in the directory's config to disable access.",
+        "summary": "Update automation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Automation.UpdatePayload"
+              }
+            }
+          },
+          "required": true
+        }
       }
     },
     "/api/experimental/artifacts/providers": {
@@ -19766,6 +18861,9 @@
           },
           "to": {
             "$ref": "#/components/schemas/Automation.Target"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
           }
         },
         "required": ["type", "prompt", "to"],
@@ -19939,6 +19037,9 @@
           },
           "to": {
             "$ref": "#/components/schemas/Automation.Target"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Model.Ref"
           }
         },
         "required": ["type", "prompt"],
@@ -20100,6 +19201,35 @@
             "$ref": "#/components/schemas/Automation.Trigger.Event"
           }
         ]
+      },
+      "Automation.UpdatePayload": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A short label shown in lists."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/Automation.Trigger"
+          },
+          "action": {
+            "$ref": "#/components/schemas/Automation.ActionInput"
+          },
+          "expires": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it stops for good: an instant, a wall-clock time in tz, or \"in 8 hours\". null removes the expiry."
+          }
+        },
+        "required": ["name", "trigger", "action", "expires"],
+        "additionalProperties": false
       },
       "AutomationNotFoundErrorEncoded": {
         "type": "object",
@@ -27716,176 +26846,6 @@
         "required": ["_tag", "type", "message"],
         "additionalProperties": false
       },
-      "ScheduleLimitExceededErrorEncoded": {
-        "type": "object",
-        "properties": {
-          "_tag": {
-            "type": "string",
-            "enum": ["ScheduleLimitExceededError"]
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": ["_tag", "message"],
-        "additionalProperties": false
-      },
-      "ScheduleNotFoundErrorEncoded": {
-        "type": "object",
-        "properties": {
-          "_tag": {
-            "type": "string",
-            "enum": ["ScheduleNotFoundError"]
-          },
-          "scheduleID": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": ["_tag", "scheduleID", "message"],
-        "additionalProperties": false
-      },
-      "ScheduledTask.ID": {
-        "type": "string",
-        "pattern": "^task_"
-      },
-      "ScheduledTask.Run": {
-        "type": "object",
-        "properties": {
-          "taskID": {
-            "type": "string",
-            "pattern": "^task_"
-          },
-          "sessionID": {
-            "$ref": "#/components/schemas/Session.ID"
-          },
-          "status": {
-            "$ref": "#/components/schemas/ScheduledTask.Run.Status"
-          },
-          "startedAtMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "finishedAtMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "errorText": {
-            "type": "string"
-          }
-        },
-        "required": ["taskID", "status", "startedAtMs"],
-        "additionalProperties": false
-      },
-      "ScheduledTask.Run.Status": {
-        "type": "string",
-        "enum": ["running", "completed", "failed", "skipped"]
-      },
-      "ScheduledTask.SessionMode": {
-        "type": "string",
-        "enum": ["new", "reuse"]
-      },
-      "ScheduledTask.Spec": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/ScheduledTask.Spec.Once"
-          },
-          {
-            "$ref": "#/components/schemas/ScheduledTask.Spec.Daily"
-          },
-          {
-            "$ref": "#/components/schemas/ScheduledTask.Spec.Weekly"
-          },
-          {
-            "$ref": "#/components/schemas/ScheduledTask.Spec.Cron"
-          }
-        ]
-      },
-      "ScheduledTask.Spec.Cron": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": ["cron"]
-          },
-          "expr": {
-            "type": "string"
-          }
-        },
-        "required": ["kind", "expr"],
-        "additionalProperties": false
-      },
-      "ScheduledTask.Spec.Daily": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": ["daily"]
-          },
-          "hour": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 23
-          },
-          "minute": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 59
-          }
-        },
-        "required": ["kind", "hour", "minute"],
-        "additionalProperties": false
-      },
-      "ScheduledTask.Spec.Once": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": ["once"]
-          },
-          "atMs": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": ["kind", "atMs"],
-        "additionalProperties": false
-      },
-      "ScheduledTask.Spec.Weekly": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": ["weekly"]
-          },
-          "days": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 6
-            },
-            "minItems": 1
-          },
-          "hour": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 23
-          },
-          "minute": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 59
-          }
-        },
-        "required": ["kind", "days", "hour", "minute"],
-        "additionalProperties": false
-      },
       "ServerInfo": {
         "type": "object",
         "properties": {
@@ -30648,9 +29608,6 @@
             "$ref": "#/components/schemas/integration.updated"
           },
           {
-            "$ref": "#/components/schemas/schedule.changed"
-          },
-          {
             "$ref": "#/components/schemas/provider.updated"
           },
           {
@@ -32801,101 +31758,6 @@
             "not": {
               "type": "null"
             }
-          }
-        },
-        "required": ["id", "created", "type", "data"],
-        "additionalProperties": false
-      },
-      "schedule.changed": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/Event.ID"
-          },
-          "created": {
-            "type": "number"
-          },
-          "metadata": {
-            "type": "object"
-          },
-          "type": {
-            "type": "string",
-            "enum": ["schedule.changed"]
-          },
-          "location": {
-            "$ref": "#/components/schemas/Location.Ref"
-          },
-          "data": {
-            "type": "object",
-            "properties": {
-              "info": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^task_"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "prompt": {
-                    "type": "string"
-                  },
-                  "spec": {
-                    "$ref": "#/components/schemas/ScheduledTask.Spec"
-                  },
-                  "session": {
-                    "$ref": "#/components/schemas/ScheduledTask.SessionMode"
-                  },
-                  "timezone": {
-                    "type": "string"
-                  },
-                  "agentId": {
-                    "$ref": "#/components/schemas/Agent.ID"
-                  },
-                  "model": {
-                    "$ref": "#/components/schemas/Model.Ref"
-                  },
-                  "directory": {
-                    "$ref": "#/components/schemas/AbsolutePath"
-                  },
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "nextRunAtMs": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "lastRunAtMs": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "lastSessionId": {
-                    "$ref": "#/components/schemas/Session.ID"
-                  },
-                  "lastError": {
-                    "type": "string"
-                  },
-                  "runCount": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "recentRuns": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ScheduledTask.Run"
-                    }
-                  }
-                },
-                "required": ["id", "prompt", "spec", "session", "timezone", "directory", "enabled", "runCount"],
-                "additionalProperties": false
-              }
-            },
-            "required": ["info"],
-            "additionalProperties": false
           }
         },
         "required": ["id", "created", "type", "data"],
@@ -36543,10 +35405,6 @@
     {
       "name": "form",
       "description": "Location form routes."
-    },
-    {
-      "name": "schedule",
-      "description": "Scheduled prompt execution routes."
     },
     {
       "name": "global",

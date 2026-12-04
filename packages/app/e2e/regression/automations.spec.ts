@@ -124,11 +124,126 @@ test("inspects event and timer automations and manages the selected row", async 
   await expect(detail.getByText("Sends a prompt to a new reviewer subagent")).toBeVisible()
   await expect(detail.getByRole("button", { name: "Run now", exact: true })).toHaveCount(0)
   await page.getByRole("button", { name: "New automation" }).click()
-  const editor = page.locator('[data-component="composer-editor"]')
-  await expect(editor).toHaveText("/automation Summarize open PRs every weekday at 9 AM")
-  await expect
-    .poll(() => page.evaluate(() => window.getSelection()?.toString() ?? ""))
-    .toBe("Summarize open PRs every weekday at 9 AM")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("heading", { name: "New automation" })).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeDisabled()
+})
+
+test("creates an automation from the form with a pinned model", async ({ page }) => {
+  const directory = "C:/OpenCode/Forge"
+  const creates: unknown[] = []
+  await mockWorkspace(page, {
+    name: "Forge",
+    directory,
+    project: { name: "Forge (sample)" },
+    commands: [{ name: "automation" }],
+    sessions: [{ id: "ses_target", title: "Release planning" }],
+    provider: provider({ id: "qwen3.8", name: "Qwen 3.8" }, { id: "gpt-test", name: "GPT Test" }),
+    onAutomationCreate: ({ body }) => void creates.push(body),
+  })
+  await page.goto("/automations")
+  await expect(page.getByRole("heading", { name: "No automations yet" })).toBeVisible()
+  await page.getByRole("button", { name: "Create an automation" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("heading", { name: "New automation" })).toBeVisible()
+  const create = dialog.getByRole("button", { name: "Create", exact: true })
+  await expect(create).toBeDisabled()
+
+  await dialog.getByPlaceholder("e.g. Inbox cleanup").fill("Nightly smoke")
+  await dialog.getByPlaceholder("The message to send each run").fill("Summarize the release notes")
+  await dialog.getByRole("button", { name: "Choose a session" }).click()
+  await page.getByRole("option", { name: "Release planning" }).click()
+  await dialog.getByPlaceholder("e.g. 1 hour").fill("1 hour")
+  await dialog.getByRole("button", { name: "Session's model" }).click()
+  await page.getByRole("option", { name: "Qwen 3.8" }).click()
+  await expect(create).toBeEnabled()
+  await create.click()
+
+  await expect.poll(() => creates).toEqual([
+    {
+      directory,
+      name: "Nightly smoke",
+      trigger: { type: "every", every: "1 hour" },
+      action: {
+        type: "prompt",
+        prompt: "Summarize the release notes",
+        to: { session: "ses_target" },
+        model: { providerID: "opencode", id: "qwen3.8" },
+      },
+    },
+  ])
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /Nightly smoke/ })).toBeVisible()
+})
+test("edits an automation's name, schedule, model and expiry from the inspector", async ({ page }) => {
+  const directory = "C:/OpenCode/Forge"
+  const updates: unknown[] = []
+  const now = Date.UTC(2026, 10, 17, 9, 10)
+  await mockWorkspace(page, {
+    name: "Forge",
+    directory,
+    project: { name: "Forge (sample)" },
+    commands: [{ name: "automation" }],
+    sessions: [{ id: "ses_target", title: "Release planning" }],
+    provider: provider({ id: "qwen3.8", name: "Qwen 3.8" }, { id: "gpt-test", name: "GPT Test" }),
+    automations: [
+      {
+        id: "aut_brief",
+        projectID: "proj_forge",
+        directory,
+        name: "Morning brief",
+        tz: "UTC",
+        status: "active",
+        runCount: 0,
+        time: { created: now, updated: now },
+        trigger: { type: "every", every: "1 hour" },
+        action: { type: "prompt", prompt: "Summarize the release notes.", to: { session: "ses_target" } },
+        expires: now + 7 * 86_400_000,
+      },
+    ],
+    onAutomationUpdate: ({ body }) => void updates.push(body),
+  })
+  await page.goto("/automations")
+  const detail = page.getByRole("article")
+  await expect(detail.getByRole("heading", { name: "Morning brief" })).toBeVisible()
+  await detail.getByRole("button", { name: "Edit", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("heading", { name: "Edit automation" })).toBeVisible()
+
+  // The form is prefilled from the automation.
+  await expect(dialog.getByPlaceholder("e.g. Inbox cleanup")).toHaveValue("Morning brief")
+  await expect(dialog.getByPlaceholder("The message to send each run")).toHaveValue("Summarize the release notes.")
+  await expect(dialog.getByRole("button", { name: "Release planning" })).toBeVisible()
+  await expect(dialog.getByPlaceholder("e.g. 1 hour")).toHaveValue("1 hour")
+  await expect(dialog.getByPlaceholder("e.g. America/Los_Angeles")).toHaveValue("UTC")
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled()
+
+  await dialog.getByPlaceholder("e.g. Inbox cleanup").fill("Nightly brief")
+  await dialog.getByPlaceholder("e.g. 1 hour").fill("2 hours")
+  await dialog.getByPlaceholder("Optional, e.g. in 7 days").fill("")
+  await dialog.getByRole("button", { name: "Session's model" }).click()
+  await page.getByRole("option", { name: "Qwen 3.8" }).click()
+
+  const save = dialog.getByRole("button", { name: "Save", exact: true })
+  await save.click()
+
+  await expect.poll(() => updates).toEqual([
+    {
+      name: "Nightly brief",
+      trigger: { type: "every", every: "2 hours", tz: "UTC" },
+      action: {
+        type: "prompt",
+        prompt: "Summarize the release notes.",
+        to: { session: "ses_target" },
+        model: { providerID: "opencode", id: "qwen3.8" },
+      },
+      expires: null,
+    },
+  ])
+  await expect(dialog).toHaveCount(0)
+  await expect(detail.getByRole("heading", { name: "Nightly brief" })).toBeVisible()
+  await expect(detail).toContainText("Every 2 hours")
+  await expect(detail.getByText("Expires", { exact: true })).toHaveCount(0)
 })
 
 test("keeps the entry for an empty server and withdraws New automation when the server removes its command", async ({
@@ -205,12 +320,10 @@ test("manages a watch outside open locations and opens the recipient instead of 
   await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
 })
 
-test("keeps identically keyed automations on separate servers and starts the draft in the row’s saved directory", async ({
+test("keeps identically keyed automations on separate servers and opens the form for the selected row", async ({
   page,
 }) => {
   const servers = [SERVER, REMOTE_SERVER] as const
-  const creates: unknown[] = []
-  const commands: unknown[] = []
   await mockServers(
     page,
     Object.fromEntries(
@@ -238,8 +351,6 @@ test("keeps identically keyed automations on separate servers and starts the dra
             project: project({ id: row.projectID, directory, name: `${name} project` }),
             provider: provider(),
             pageMessages: () => ({ items: [] }),
-            onSessionCreate: (body: { location?: unknown }) => void creates.push({ server, location: body.location }),
-            onCommand: (input: { body: unknown }) => void commands.push({ server, body: input.body }),
             sessions: [],
             commands: [{ name: "automation" }],
             automations: [row],
@@ -261,14 +372,7 @@ test("keeps identically keyed automations on separate servers and starts the dra
   const directory = "/projects/remote/worktrees/docs"
   await expect(detail.getByText(directory, { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "New automation" }).click()
-  const editor = page.locator('[data-component="composer-editor"]')
-  await expect(editor).toHaveText(/\/automation/)
-  await editor.fill("/automation Review the release notes on Friday")
-  await editor.press("Enter")
-  await expect.poll(() => creates).toEqual([{ server: REMOTE_SERVER, location: { directory } }])
-  await expect
-    .poll(() => commands)
-    .toMatchObject([
-      { server: REMOTE_SERVER, body: { name: "automation", text: "Review the release notes on Friday" } },
-    ])
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("heading", { name: "New automation" })).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeDisabled()
 })

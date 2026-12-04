@@ -58,8 +58,6 @@ export function HomeProjects(props: {
       onHideProject={props.projects.project.hide}
       onOpenSettings={props.projects.utility.settings}
       onOpenHelp={props.projects.utility.help}
-      onToggleSchedules={props.projects.utility.schedules.toggle}
-      schedulesActive={props.projects.utility.schedules.open}
       automations={props.projects.utility.automations}
     />
   )

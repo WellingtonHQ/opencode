@@ -88,7 +88,7 @@ export function AutomationsScreen() {
                 </div>
               </div>
               <Show when={controller.draftTarget() && !controller.loading() && !controller.failed()}>
-                <Button variant="neutral" size="small" onClick={() => controller.openNewAutomation()}>
+                <Button variant="neutral" size="small" onClick={() => controller.openCreate()}>
                   <Icon name="plus" size="small" />
                   {language.t("automations.empty.cta")}
                 </Button>
@@ -115,7 +115,7 @@ export function AutomationsScreen() {
                       size="large"
                       class="titlebar-icon [&_[data-slot=icon-svg]]:text-v2-icon-icon-muted"
                       icon={<Icon name="plus" />}
-                      onClick={() => controller.openNewAutomation()}
+                      onClick={() => controller.openCreate()}
                       aria-label={language.t("automations.new")}
                     />
                   </Tooltip>
@@ -211,6 +211,7 @@ export function AutomationsScreen() {
                   onRunNow={() => controller.update(entry(), "run")}
                   onFixInSession={() => controller.fixInSession(entry())}
                   onOpenSession={(id) => controller.openSession(entry(), id)}
+                  onEdit={() => controller.openEdit(entry())}
                   onDelete={() => confirmDelete(entry())}
                 />
               )}

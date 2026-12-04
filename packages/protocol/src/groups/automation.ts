@@ -19,6 +19,8 @@ const annotations = (identifier: string, summary: string, description: string) =
 
 export const CreatePayload = Automation.CreateInput.annotate({ identifier: "Automation.CreatePayload" })
 export type CreatePayload = typeof CreatePayload.Type
+export const UpdatePayload = Automation.UpdateInput.annotate({ identifier: "Automation.UpdatePayload" })
+export type UpdatePayload = typeof UpdatePayload.Type
 
 export const ListQuery = Schema.Struct({
   sessionID: Session.ID.pipe(Schema.optional).annotate({ description: "Only automations created by this Session." }),
@@ -76,6 +78,18 @@ export const AutomationEndpoints = [
       "run",
       "Run automation now",
       "Run an active timer automation once now. Its schedule stays as it was, so it still runs at its next slot. Event automations run only when their event arrives.",
+    ),
+  ),
+  HttpApiEndpoint.post("automation.update", "/api/experimental/automation/:automationID/update", {
+    params,
+    payload: UpdatePayload,
+    success: Schema.Struct({ data: Automation.Info }),
+    error: [...errors, InvalidRequestError, SessionNotFoundError],
+  }).annotateMerge(
+    annotations(
+      "update",
+      "Update automation",
+      "Replace an automation's name, trigger, action, and expiry. The action type cannot change, and an event automation keeps its trigger. A future trigger re-activates a paused or completed automation.",
     ),
   ),
   HttpApiEndpoint.delete("automation.delete", "/api/experimental/automation/:automationID", {

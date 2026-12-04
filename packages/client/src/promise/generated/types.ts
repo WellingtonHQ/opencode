@@ -308,20 +308,6 @@ export type ProjectCommands = { start?: string }
 
 export type ProjectTime = { created: number; updated: number; active: number; archived?: number }
 
-export type ScheduledTaskID = string
-
-export type ScheduledTaskSpecOnce = { kind: "once"; atMs: number }
-
-export type ScheduledTaskSpecDaily = { kind: "daily"; hour: number; minute: number }
-
-export type ScheduledTaskSpecWeekly = { kind: "weekly"; days: Array<number>; hour: number; minute: number }
-
-export type ScheduledTaskSpecCron = { kind: "cron"; expr: string }
-
-export type ScheduledTaskSessionMode = "new" | "reuse"
-
-export type ScheduledTaskRunStatus = "running" | "completed" | "failed" | "skipped"
-
 export type GlobalAutoApprove = { enabled: boolean }
 
 export type PermissionID = string
@@ -946,21 +932,6 @@ export type Project = {
   sandboxes: Array<string>
 }
 
-export type ScheduledTaskSpec =
-  | ScheduledTaskSpecOnce
-  | ScheduledTaskSpecDaily
-  | ScheduledTaskSpecWeekly
-  | ScheduledTaskSpecCron
-
-export type ScheduledTaskRun = {
-  taskID: string
-  sessionID?: SessionID
-  status: ScheduledTaskRunStatus
-  startedAtMs: number
-  finishedAtMs?: number
-  errorText?: string
-}
-
 export type PermissionRequest = {
   id: PermissionID
   sessionID: SessionID
@@ -1296,7 +1267,7 @@ export type ModelVariant = {
 
 export type PermissionRuleset = Array<PermissionRule>
 
-export type AutomationActionPrompt = { type: "prompt"; prompt: string; to: AutomationTarget }
+export type AutomationActionPrompt = { type: "prompt"; prompt: string; to: AutomationTarget; model?: ModelRef }
 
 export type UsageLimitsBudget = {
   id: string
@@ -2447,34 +2418,6 @@ export type CredentialValue = CredentialOAuth | CredentialKey | CredentialExtern
 
 export type ConnectionInfo = ConnectionCredentialInfo | ConnectionEnvInfo
 
-export type ScheduleChanged = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "schedule.changed"
-  location?: LocationRef
-  data: {
-    info: {
-      id: string
-      name?: string
-      prompt: string
-      spec: ScheduledTaskSpec
-      session: ScheduledTaskSessionMode
-      timezone: string
-      agentId?: AgentID
-      model?: ModelRef
-      directory: AbsolutePath
-      enabled: boolean
-      nextRunAtMs?: number
-      lastRunAtMs?: number
-      lastSessionId?: SessionID
-      lastError?: string
-      runCount: number
-      recentRuns?: Array<ScheduledTaskRun>
-    }
-  }
-}
-
 export type PtyCreated = {
   id: EventID
   created: number
@@ -3248,7 +3191,6 @@ export type V2Event =
   | CredentialUpdated
   | CredentialSwitched
   | IntegrationUpdated
-  | ScheduleChanged
   | ProviderUpdated
   | ModelUpdated
   | AgentUpdated
@@ -3593,18 +3535,6 @@ export type ProjectNotFoundError = {
 }
 export const isProjectNotFoundError = (value: unknown): value is ProjectNotFoundError =>
   typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ProjectNotFoundError"
-
-export type ScheduleNotFoundError = {
-  readonly _tag: "ScheduleNotFoundError"
-  readonly scheduleID: string
-  readonly message: string
-}
-export const isScheduleNotFoundError = (value: unknown): value is ScheduleNotFoundError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ScheduleNotFoundError"
-
-export type ScheduleLimitExceededError = { readonly _tag: "ScheduleLimitExceededError"; readonly message: string }
-export const isScheduleLimitExceededError = (value: unknown): value is ScheduleLimitExceededError =>
-  typeof value === "object" && value !== null && "_tag" in value && value["_tag"] === "ScheduleLimitExceededError"
 
 export type PermissionSavedNotFoundError = {
   readonly _tag: "PermissionSavedNotFoundError"
@@ -4705,208 +4635,6 @@ export type FormListInput = { readonly location?: { readonly directory?: string 
 
 export type FormListOutput = { location: LocationPublicRef; data: Array<FormInfo> }
 
-export type ScheduleListOutput = Array<{
-  id: ScheduledTaskID
-  name?: string
-  prompt: string
-  spec: ScheduledTaskSpec
-  session: ScheduledTaskSessionMode
-  timezone: string
-  agentId?: AgentID
-  model?: ModelRef
-  directory: AbsolutePath
-  enabled: boolean
-  nextRunAtMs?: number
-  lastRunAtMs?: number
-  lastSessionId?: SessionID
-  lastError?: string
-  runCount: number
-  recentRuns?: Array<{
-    taskID: ScheduledTaskID
-    sessionID?: SessionID
-    status: ScheduledTaskRunStatus
-    startedAtMs: number
-    finishedAtMs?: number
-    errorText?: string
-  }> | null
-}>
-
-export type ScheduleGetInput = { readonly scheduleID: string }
-
-export type ScheduleGetOutput = {
-  id: ScheduledTaskID
-  name?: string
-  prompt: string
-  spec: ScheduledTaskSpec
-  session: ScheduledTaskSessionMode
-  timezone: string
-  agentId?: AgentID
-  model?: ModelRef
-  directory: AbsolutePath
-  enabled: boolean
-  nextRunAtMs?: number
-  lastRunAtMs?: number
-  lastSessionId?: SessionID
-  lastError?: string
-  runCount: number
-  recentRuns?: Array<{
-    taskID: ScheduledTaskID
-    sessionID?: SessionID
-    status: ScheduledTaskRunStatus
-    startedAtMs: number
-    finishedAtMs?: number
-    errorText?: string
-  }> | null
-}
-
-export type ScheduleCreateInput = {
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session?: ("new" | "reuse") | undefined
-  readonly timezone?: string | null | undefined
-  readonly agentId?: string | undefined
-  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | undefined
-  readonly directory: string
-}
-
-export type ScheduleCreateOutput = {
-  id: ScheduledTaskID
-  name?: string
-  prompt: string
-  spec: ScheduledTaskSpec
-  session: ScheduledTaskSessionMode
-  timezone: string
-  agentId?: AgentID
-  model?: ModelRef
-  directory: AbsolutePath
-  enabled: boolean
-  nextRunAtMs?: number
-  lastRunAtMs?: number
-  lastSessionId?: SessionID
-  lastError?: string
-  runCount: number
-  recentRuns?: Array<{
-    taskID: ScheduledTaskID
-    sessionID?: SessionID
-    status: ScheduledTaskRunStatus
-    startedAtMs: number
-    finishedAtMs?: number
-    errorText?: string
-  }> | null
-}
-
-export type ScheduleUpdateInput = {
-  readonly scheduleID: string
-  readonly name?: string | undefined
-  readonly prompt?: string | undefined
-  readonly spec?:
-    | (
-        | { readonly kind: "once"; readonly atMs: number }
-        | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-        | {
-            readonly kind: "weekly"
-            readonly days: ReadonlyArray<number>
-            readonly hour: number
-            readonly minute: number
-          }
-        | { readonly kind: "cron"; readonly expr: string }
-      )
-    | undefined
-  readonly session?: ("new" | "reuse") | undefined
-  readonly timezone?: string | null | undefined
-  readonly agentId?: string | undefined
-  readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string } | null | undefined
-  readonly directory?: string | undefined
-  readonly enabled?: boolean | undefined
-}
-
-export type ScheduleUpdateOutput = {
-  id: ScheduledTaskID
-  name?: string
-  prompt: string
-  spec: ScheduledTaskSpec
-  session: ScheduledTaskSessionMode
-  timezone: string
-  agentId?: AgentID
-  model?: ModelRef
-  directory: AbsolutePath
-  enabled: boolean
-  nextRunAtMs?: number
-  lastRunAtMs?: number
-  lastSessionId?: SessionID
-  lastError?: string
-  runCount: number
-  recentRuns?: Array<{
-    taskID: ScheduledTaskID
-    sessionID?: SessionID
-    status: ScheduledTaskRunStatus
-    startedAtMs: number
-    finishedAtMs?: number
-    errorText?: string
-  }> | null
-}
-
-export type ScheduleRemoveInput = { readonly scheduleID: string }
-
-export type ScheduleRemoveOutput = {
-  id: ScheduledTaskID
-  name?: string
-  prompt: string
-  spec: ScheduledTaskSpec
-  session: ScheduledTaskSessionMode
-  timezone: string
-  agentId?: AgentID
-  model?: ModelRef
-  directory: AbsolutePath
-  enabled: boolean
-  nextRunAtMs?: number
-  lastRunAtMs?: number
-  lastSessionId?: SessionID
-  lastError?: string
-  runCount: number
-  recentRuns?: Array<{
-    taskID: ScheduledTaskID
-    sessionID?: SessionID
-    status: ScheduledTaskRunStatus
-    startedAtMs: number
-    finishedAtMs?: number
-    errorText?: string
-  }> | null
-}
-
-export type ScheduleRunNowInput = { readonly scheduleID: string }
-
-export type ScheduleRunNowOutput = {
-  id: ScheduledTaskID
-  name?: string
-  prompt: string
-  spec: ScheduledTaskSpec
-  session: ScheduledTaskSessionMode
-  timezone: string
-  agentId?: AgentID
-  model?: ModelRef
-  directory: AbsolutePath
-  enabled: boolean
-  nextRunAtMs?: number
-  lastRunAtMs?: number
-  lastSessionId?: SessionID
-  lastError?: string
-  runCount: number
-  recentRuns?: Array<{
-    taskID: ScheduledTaskID
-    sessionID?: SessionID
-    status: ScheduledTaskRunStatus
-    startedAtMs: number
-    finishedAtMs?: number
-    errorText?: string
-  }> | null
-}
-
 export type GlobalAutoApproveGetOutput = GlobalAutoApprove
 
 export type GlobalAutoApproveSetInput = { readonly enabled: boolean }
@@ -5041,7 +4769,6 @@ export type EventSubscribeInput = {
         | "credential.updated"
         | "credential.switched"
         | "integration.updated"
-        | "schedule.changed"
         | "provider.updated"
         | "model.updated"
         | "agent.updated"
@@ -5305,6 +5032,7 @@ export type ExperimentalAutomationCreateInput = {
         readonly to?:
           | { readonly session: string; readonly subagent?: never }
           | { readonly subagent: string; readonly session?: never }
+        readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string }
       }
     | { readonly type: "code"; readonly code: string; readonly args?: JsonValue }
     | { readonly type: "shell"; readonly command: string }
@@ -5335,6 +5063,35 @@ export type ExperimentalAutomationResumeOutput = { data: AutomationInfo }["data"
 export type ExperimentalAutomationRunInput = { readonly automationID: string }
 
 export type ExperimentalAutomationRunOutput = { data: AutomationInfo }["data"]
+
+export type ExperimentalAutomationUpdateInput = {
+  readonly automationID: string
+  readonly name: string
+  readonly trigger:
+    | { readonly type: "at"; readonly at: string; readonly tz?: string }
+    | { readonly type: "every"; readonly every: string; readonly tz?: string }
+    | { readonly type: "cron"; readonly cron: string; readonly tz?: string }
+    | {
+        readonly type: "event"
+        readonly server: string
+        readonly event: string
+        readonly args?: { readonly [x: string]: JsonValue }
+      }
+  readonly action:
+    | {
+        readonly type: "prompt"
+        readonly prompt: string
+        readonly to?:
+          | { readonly session: string; readonly subagent?: never }
+          | { readonly subagent: string; readonly session?: never }
+        readonly model?: { readonly id: string; readonly providerID: string; readonly variant?: string }
+      }
+    | { readonly type: "code"; readonly code: string; readonly args?: JsonValue }
+    | { readonly type: "shell"; readonly command: string }
+  readonly expires: string | null
+}
+
+export type ExperimentalAutomationUpdateOutput = { data: AutomationInfo }["data"]
 
 export type ExperimentalAutomationDeleteInput = { readonly automationID: string }
 
@@ -5824,26 +5581,3 @@ export type ConfigUpdateInput = ExperimentalConfigUpdateInput
 
 /** @deprecated Use `ExperimentalConfigUpdateOutput`. Removed in the next minor. */
 export type ConfigUpdateOutput = ExperimentalConfigUpdateOutput
-/** @deprecated Use `ScheduledTaskSpecOnce`. Removed in the next minor. */
-export type ScheduleSpecOnce = ScheduledTaskSpecOnce
-
-/** @deprecated Use `ScheduledTaskSpecDaily`. Removed in the next minor. */
-export type ScheduleSpecDaily = ScheduledTaskSpecDaily
-
-/** @deprecated Use `ScheduledTaskSpecWeekly`. Removed in the next minor. */
-export type ScheduleSpecWeekly = ScheduledTaskSpecWeekly
-
-/** @deprecated Use `ScheduledTaskSpecCron`. Removed in the next minor. */
-export type ScheduleSpecCron = ScheduledTaskSpecCron
-
-/** @deprecated Use `ScheduledTaskSessionMode`. Removed in the next minor. */
-export type ScheduleSessionMode = ScheduledTaskSessionMode
-
-/** @deprecated Use `ScheduledTaskRunStatus`. Removed in the next minor. */
-export type ScheduleRunStatus = ScheduledTaskRunStatus
-
-/** @deprecated Use `ScheduledTaskSpec`. Removed in the next minor. */
-export type ScheduleSpec = ScheduledTaskSpec
-
-/** @deprecated Use `ScheduledTaskRun`. Removed in the next minor. */
-export type ScheduleRun = ScheduledTaskRun

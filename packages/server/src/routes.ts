@@ -16,7 +16,6 @@ import { PermissionSaved } from "@opencode/core/permission/saved"
 import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
 import { PtyTicket } from "@opencode/core/pty/ticket"
 import { PersistentPty } from "@opencode/core/persistent-pty"
-import { ScheduleTask } from "@opencode/core/scheduled-task"
 import { Project } from "@opencode/core/project"
 import { BlobStore } from "@opencode/core/blob-store"
 import { VideoGeneration } from "@opencode/core/video-generation"
@@ -104,7 +103,6 @@ const applicationServiceNodes = [
   BrowserTunnelGateway.node,
   Credential.node,
   AppState.node,
-  ScheduleTask.node,
   WellKnown.node,
   ServerPairing.node,
   SpaceStore.node,
@@ -261,7 +259,6 @@ function makeRoutes(
             PermissionSaved.Service,
             PluginUpdate.Service,
             Project.Service,
-            ScheduleTask.Service,
             WellKnown.Service,
           )(context),
         ),

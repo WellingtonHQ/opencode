@@ -1,14 +1,13 @@
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
 import { useServerActionsController } from "@/servers/registry/controller"
 import { useSettingsCommand } from "@/settings/command"
-import { useLayout } from "@/shell/state/layout"
 import { useLanguage } from "@/runtime/i18n/language"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection } from "@/runtime/server/registry"
 import { isServerFailed } from "@/runtime/server/health-machine"
 import { homeProjectDirectories } from "@/shell/layout/helpers"
 import { Persist, persisted } from "@/runtime/persistence/storage"
-import { createEffect, createResource, on } from "solid-js"
+import { createResource } from "solid-js"
 import { Schema } from "effect"
 import { Persistence } from "@/runtime/persistence/schema"
 import type { HomeController } from "../model"
@@ -19,7 +18,6 @@ export type HomeProjectsUtility = {
   settings: () => void
   help: () => void
   automations?: HomeAutomationsEntry
-  schedules: { open: () => boolean; toggle: () => void }
 }
 
 export const HomeServersSchema = Schema.Struct({
@@ -37,21 +35,10 @@ export function createHomeProjectsController(home: HomeController, options?: { a
   const openSettings = useSettingsCommand()
 
   const serverManagement = useServerActionsController()
-  const layout = useLayout()
 
   const actions = createProjectActions()
 
   const [_state, setState, _, ready] = persisted(Persist.global("home.servers"), HomeServersSchema, { collapsed: {} })
-
-  createEffect(
-    on(
-      home.selection.value,
-      () => {
-        if (layout.home.schedules.open()) layout.home.schedules.setOpen(false)
-      },
-      { defer: true },
-    ),
-  )
 
   const [state] = createResource(
     () => ready.promise ?? Promise.resolve(),
@@ -71,10 +58,6 @@ export function createHomeProjectsController(home: HomeController, options?: { a
   const utility: HomeProjectsUtility = {
     settings: openSettings,
     help: () => platform.openExternal("https://opencode.ai/desktop-feedback"),
-    schedules: {
-      open: layout.home.schedules.open,
-      toggle: layout.home.schedules.toggle,
-    },
   }
 
   if (options?.automations) utility.automations = options.automations

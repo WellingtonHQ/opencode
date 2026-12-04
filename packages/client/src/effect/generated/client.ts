@@ -185,17 +185,6 @@ import type {
   ProjectUpdateOutput,
   FormListInput,
   FormListOutput,
-  ScheduleListOutput,
-  ScheduleGetInput,
-  ScheduleGetOutput,
-  ScheduleCreateInput,
-  ScheduleCreateOutput,
-  ScheduleUpdateInput,
-  ScheduleUpdateOutput,
-  ScheduleRemoveInput,
-  ScheduleRemoveOutput,
-  ScheduleRunNowInput,
-  ScheduleRunNowOutput,
   GlobalAutoApproveGetOutput,
   GlobalAutoApproveSetInput,
   GlobalAutoApproveSetOutput,
@@ -286,6 +275,8 @@ import type {
   ExperimentalAutomationResumeOutput,
   ExperimentalAutomationRunInput,
   ExperimentalAutomationRunOutput,
+  ExperimentalAutomationUpdateInput,
+  ExperimentalAutomationUpdateOutput,
   ExperimentalAutomationDeleteInput,
   ExperimentalAutomationDeleteOutput,
   ExperimentalArtifactsProvidersInput,
@@ -1371,67 +1362,6 @@ const EndpointFormList = (raw: RawClient["server.form"]) => (input?: FormListInp
 
 const adaptGroupForm = (raw: RawClient["server.form"]) => ({ list: EndpointFormList(raw) })
 
-const EndpointScheduleList = (raw: RawClient["server.schedule"]) => () =>
-  preserveEffect<ScheduleListOutput>()(raw["schedule.list"]({}).pipe(Effect.mapError(mapClientError)))
-
-const EndpointScheduleGet = (raw: RawClient["server.schedule"]) => (input: ScheduleGetInput) =>
-  preserveEffect<ScheduleGetOutput>()(
-    raw["schedule.get"]({ params: { scheduleID: input["scheduleID"] } }).pipe(Effect.mapError(mapClientError)),
-  )
-
-const EndpointScheduleCreate = (raw: RawClient["server.schedule"]) => (input: ScheduleCreateInput) =>
-  preserveEffect<ScheduleCreateOutput>()(
-    raw["schedule.create"]({
-      payload: {
-        name: input["name"],
-        prompt: input["prompt"],
-        spec: input["spec"],
-        session: input["session"],
-        timezone: input["timezone"],
-        agentId: input["agentId"],
-        model: input["model"],
-        directory: input["directory"],
-      },
-    }).pipe(Effect.mapError(mapClientError)),
-  )
-
-const EndpointScheduleUpdate = (raw: RawClient["server.schedule"]) => (input: ScheduleUpdateInput) =>
-  preserveEffect<ScheduleUpdateOutput>()(
-    raw["schedule.update"]({
-      params: { scheduleID: input["scheduleID"] },
-      payload: {
-        name: input["name"],
-        prompt: input["prompt"],
-        spec: input["spec"],
-        session: input["session"],
-        timezone: input["timezone"],
-        agentId: input["agentId"],
-        model: input["model"],
-        directory: input["directory"],
-        enabled: input["enabled"],
-      },
-    }).pipe(Effect.mapError(mapClientError)),
-  )
-
-const EndpointScheduleRemove = (raw: RawClient["server.schedule"]) => (input: ScheduleRemoveInput) =>
-  preserveEffect<ScheduleRemoveOutput>()(
-    raw["schedule.remove"]({ params: { scheduleID: input["scheduleID"] } }).pipe(Effect.mapError(mapClientError)),
-  )
-
-const EndpointScheduleRunNow = (raw: RawClient["server.schedule"]) => (input: ScheduleRunNowInput) =>
-  preserveEffect<ScheduleRunNowOutput>()(
-    raw["schedule.runNow"]({ params: { scheduleID: input["scheduleID"] } }).pipe(Effect.mapError(mapClientError)),
-  )
-
-const adaptGroupSchedule = (raw: RawClient["server.schedule"]) => ({
-  list: EndpointScheduleList(raw),
-  get: EndpointScheduleGet(raw),
-  create: EndpointScheduleCreate(raw),
-  update: EndpointScheduleUpdate(raw),
-  remove: EndpointScheduleRemove(raw),
-  runNow: EndpointScheduleRunNow(raw),
-})
-
 const EndpointGlobalAutoApproveGet = (raw: RawClient["server.global"]) => () =>
   preserveEffect<GlobalAutoApproveGetOutput>()(raw["global.autoApprove.get"]({}).pipe(Effect.mapError(mapClientError)))
 
@@ -1876,6 +1806,18 @@ const EndpointExperimentalAutomationRun =
       ),
     )
 
+const EndpointExperimentalAutomationUpdate =
+  (raw: RawClient["server.experimental"]) => (input: ExperimentalAutomationUpdateInput) =>
+    preserveEffect<ExperimentalAutomationUpdateOutput>()(
+      raw["automation.update"]({
+        params: { automationID: input["automationID"] },
+        payload: { name: input["name"], trigger: input["trigger"], action: input["action"], expires: input["expires"] },
+      }).pipe(
+        Effect.mapError(mapClientError),
+        Effect.map((value) => value.data),
+      ),
+    )
+
 const EndpointExperimentalAutomationDelete =
   (raw: RawClient["server.experimental"]) => (input: ExperimentalAutomationDeleteInput) =>
     preserveEffect<ExperimentalAutomationDeleteOutput>()(
@@ -2147,6 +2089,7 @@ const adaptGroupExperimental = (raw: RawClient["server.experimental"]) => ({
     pause: EndpointExperimentalAutomationPause(raw),
     resume: EndpointExperimentalAutomationResume(raw),
     run: EndpointExperimentalAutomationRun(raw),
+    update: EndpointExperimentalAutomationUpdate(raw),
     delete: EndpointExperimentalAutomationDelete(raw),
   },
   artifacts: {
@@ -2438,7 +2381,6 @@ const adaptClient = (raw: RawClient) => {
     credential: adaptGroupCredential(raw["server.credential"]),
     project: adaptGroupProject(raw["server.project"]),
     form: adaptGroupForm(raw["server.form"]),
-    schedule: adaptGroupSchedule(raw["server.schedule"]),
     global: adaptGroupGlobal(raw["server.global"]),
     permission: adaptGroupPermission(raw["server.permission"]),
     file: adaptGroupFile(raw["server.fs"]),

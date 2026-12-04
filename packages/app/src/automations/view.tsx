@@ -85,6 +85,7 @@ export function AutomationInspector(props: {
   onRunNow: () => void
   onFixInSession: () => void
   onOpenSession: (id: string) => void
+  onEdit: () => void
   onDelete: () => void
 }) {
   const language = useLanguage()
@@ -280,6 +281,9 @@ export function AutomationInspector(props: {
               {t(row().status === "paused" ? "automations.action.resume" : "automations.action.pause")}
             </Button>
           </Show>
+          <Button type="button" variant="neutral" size="small" disabled={props.busy} onClick={props.onEdit}>
+            {t("automations.action.edit")}
+          </Button>
           <Button type="button" variant="danger" size="small" disabled={props.busy} onClick={props.onDelete}>
             {t("automations.delete.button")}
           </Button>

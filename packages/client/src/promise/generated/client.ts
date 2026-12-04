@@ -179,17 +179,6 @@ import type {
   ProjectUpdateOutput,
   FormListInput,
   FormListOutput,
-  ScheduleListOutput,
-  ScheduleGetInput,
-  ScheduleGetOutput,
-  ScheduleCreateInput,
-  ScheduleCreateOutput,
-  ScheduleUpdateInput,
-  ScheduleUpdateOutput,
-  ScheduleRemoveInput,
-  ScheduleRemoveOutput,
-  ScheduleRunNowInput,
-  ScheduleRunNowOutput,
   GlobalAutoApproveGetOutput,
   GlobalAutoApproveSetInput,
   GlobalAutoApproveSetOutput,
@@ -288,6 +277,8 @@ import type {
   ExperimentalAutomationResumeOutput,
   ExperimentalAutomationRunInput,
   ExperimentalAutomationRunOutput,
+  ExperimentalAutomationUpdateInput,
+  ExperimentalAutomationUpdateOutput,
   ExperimentalAutomationDeleteInput,
   ExperimentalAutomationDeleteOutput,
   ExperimentalArtifactsProvidersInput,
@@ -1793,6 +1784,23 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
+        update: (input: ExperimentalAutomationUpdateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalAutomationUpdateOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/automation/${encodeURIComponent(input.automationID)}/update`,
+              body: {
+                name: input["name"],
+                trigger: input["trigger"],
+                action: input["action"],
+                expires: input["expires"],
+              },
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
         delete: (input: ExperimentalAutomationDeleteInput, requestOptions?: RequestOptions) =>
           request<ExperimentalAutomationDeleteOutput>(
             {
@@ -2559,89 +2567,6 @@ export function make(options: ClientOptions) {
             method: "GET",
             path: `/api/form`,
             query: { location: input?.["location"] },
-            successStatus: 200,
-            declaredStatuses: [400, 401, 404],
-            empty: false,
-          },
-          requestOptions,
-        ),
-    },
-    schedule: {
-      list: (requestOptions?: RequestOptions) =>
-        request<ScheduleListOutput>(
-          { method: "GET", path: `/api/schedule`, successStatus: 200, declaredStatuses: [400, 401], empty: false },
-          requestOptions,
-        ),
-      get: (input: ScheduleGetInput, requestOptions?: RequestOptions) =>
-        request<ScheduleGetOutput>(
-          {
-            method: "GET",
-            path: `/api/schedule/${encodeURIComponent(input.scheduleID)}`,
-            successStatus: 200,
-            declaredStatuses: [400, 401, 404],
-            empty: false,
-          },
-          requestOptions,
-        ),
-      create: (input: ScheduleCreateInput, requestOptions?: RequestOptions) =>
-        request<ScheduleCreateOutput>(
-          {
-            method: "POST",
-            path: `/api/schedule`,
-            body: {
-              name: input["name"],
-              prompt: input["prompt"],
-              spec: input["spec"],
-              session: input["session"],
-              timezone: input["timezone"],
-              agentId: input["agentId"],
-              model: input["model"],
-              directory: input["directory"],
-            },
-            successStatus: 200,
-            declaredStatuses: [400, 401, 409],
-            empty: false,
-          },
-          requestOptions,
-        ),
-      update: (input: ScheduleUpdateInput, requestOptions?: RequestOptions) =>
-        request<ScheduleUpdateOutput>(
-          {
-            method: "PATCH",
-            path: `/api/schedule/${encodeURIComponent(input.scheduleID)}`,
-            body: {
-              name: input["name"],
-              prompt: input["prompt"],
-              spec: input["spec"],
-              session: input["session"],
-              timezone: input["timezone"],
-              agentId: input["agentId"],
-              model: input["model"],
-              directory: input["directory"],
-              enabled: input["enabled"],
-            },
-            successStatus: 200,
-            declaredStatuses: [400, 401, 404],
-            empty: false,
-          },
-          requestOptions,
-        ),
-      remove: (input: ScheduleRemoveInput, requestOptions?: RequestOptions) =>
-        request<ScheduleRemoveOutput>(
-          {
-            method: "DELETE",
-            path: `/api/schedule/${encodeURIComponent(input.scheduleID)}`,
-            successStatus: 200,
-            declaredStatuses: [400, 401, 404],
-            empty: false,
-          },
-          requestOptions,
-        ),
-      runNow: (input: ScheduleRunNowInput, requestOptions?: RequestOptions) =>
-        request<ScheduleRunNowOutput>(
-          {
-            method: "POST",
-            path: `/api/schedule/${encodeURIComponent(input.scheduleID)}/run-now`,
             successStatus: 200,
             declaredStatuses: [400, 401, 404],
             empty: false,

@@ -32,7 +32,6 @@ import type { Integration } from "@opencode/schema/integration"
 import type { Mcp } from "@opencode/schema/mcp"
 import type { PtyTicket } from "@opencode/schema/pty-ticket"
 import type { Credential } from "@opencode/schema/credential"
-import type { Schedule as ScheduledTask } from "@opencode/schema/scheduled-task"
 import type { PermissionSaved } from "@opencode/schema/permission-saved"
 import type { FileSystem } from "@opencode/schema/filesystem"
 import type { Command } from "@opencode/schema/command"
@@ -1939,254 +1938,6 @@ export interface FormApi<E = never> {
   readonly list: FormListOperation<E>
 }
 
-export type ScheduleListOutput = ReadonlyArray<{
-  readonly id: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session: "new" | "reuse"
-  readonly timezone: string
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-  readonly enabled: boolean
-  readonly nextRunAtMs?: number | undefined
-  readonly lastRunAtMs?: number | undefined
-  readonly lastSessionId?: Session.ID | undefined
-  readonly lastError?: string | undefined
-  readonly runCount: number
-  readonly recentRuns?:
-    | ReadonlyArray<{
-        readonly taskID: ScheduledTask.ID
-        readonly sessionID?: Session.ID | undefined
-        readonly status: "running" | "completed" | "failed" | "skipped"
-        readonly startedAtMs: number
-        readonly finishedAtMs?: number | undefined
-        readonly errorText?: string | undefined
-      }>
-    | undefined
-}>
-export type ScheduleListOperation<E = never> = () => Effect.Effect<ScheduleListOutput, E>
-
-export type ScheduleGetInput = { readonly scheduleID: ScheduledTask.ID }
-export type ScheduleGetOutput = {
-  readonly id: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session: "new" | "reuse"
-  readonly timezone: string
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-  readonly enabled: boolean
-  readonly nextRunAtMs?: number | undefined
-  readonly lastRunAtMs?: number | undefined
-  readonly lastSessionId?: Session.ID | undefined
-  readonly lastError?: string | undefined
-  readonly runCount: number
-  readonly recentRuns?:
-    | ReadonlyArray<{
-        readonly taskID: ScheduledTask.ID
-        readonly sessionID?: Session.ID | undefined
-        readonly status: "running" | "completed" | "failed" | "skipped"
-        readonly startedAtMs: number
-        readonly finishedAtMs?: number | undefined
-        readonly errorText?: string | undefined
-      }>
-    | undefined
-}
-export type ScheduleGetOperation<E = never> = (input: ScheduleGetInput) => Effect.Effect<ScheduleGetOutput, E>
-
-export type ScheduleCreateInput = {
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session?: ("new" | "reuse") | undefined
-  readonly timezone?: string | undefined
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-}
-export type ScheduleCreateOutput = {
-  readonly id: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session: "new" | "reuse"
-  readonly timezone: string
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-  readonly enabled: boolean
-  readonly nextRunAtMs?: number | undefined
-  readonly lastRunAtMs?: number | undefined
-  readonly lastSessionId?: Session.ID | undefined
-  readonly lastError?: string | undefined
-  readonly runCount: number
-  readonly recentRuns?:
-    | ReadonlyArray<{
-        readonly taskID: ScheduledTask.ID
-        readonly sessionID?: Session.ID | undefined
-        readonly status: "running" | "completed" | "failed" | "skipped"
-        readonly startedAtMs: number
-        readonly finishedAtMs?: number | undefined
-        readonly errorText?: string | undefined
-      }>
-    | undefined
-}
-export type ScheduleCreateOperation<E = never> = (input: ScheduleCreateInput) => Effect.Effect<ScheduleCreateOutput, E>
-
-export type ScheduleUpdateInput = {
-  readonly scheduleID: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt?: string | undefined
-  readonly spec?:
-    | (
-        | { readonly kind: "once"; readonly atMs: number }
-        | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-        | {
-            readonly kind: "weekly"
-            readonly days: ReadonlyArray<number>
-            readonly hour: number
-            readonly minute: number
-          }
-        | { readonly kind: "cron"; readonly expr: string }
-      )
-    | undefined
-  readonly session?: ("new" | "reuse") | undefined
-  readonly timezone?: string | undefined
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | null | undefined
-  readonly directory?: AbsolutePath | undefined
-  readonly enabled?: boolean | undefined
-}
-export type ScheduleUpdateOutput = {
-  readonly id: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session: "new" | "reuse"
-  readonly timezone: string
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-  readonly enabled: boolean
-  readonly nextRunAtMs?: number | undefined
-  readonly lastRunAtMs?: number | undefined
-  readonly lastSessionId?: Session.ID | undefined
-  readonly lastError?: string | undefined
-  readonly runCount: number
-  readonly recentRuns?:
-    | ReadonlyArray<{
-        readonly taskID: ScheduledTask.ID
-        readonly sessionID?: Session.ID | undefined
-        readonly status: "running" | "completed" | "failed" | "skipped"
-        readonly startedAtMs: number
-        readonly finishedAtMs?: number | undefined
-        readonly errorText?: string | undefined
-      }>
-    | undefined
-}
-export type ScheduleUpdateOperation<E = never> = (input: ScheduleUpdateInput) => Effect.Effect<ScheduleUpdateOutput, E>
-
-export type ScheduleRemoveInput = { readonly scheduleID: ScheduledTask.ID }
-export type ScheduleRemoveOutput = {
-  readonly id: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session: "new" | "reuse"
-  readonly timezone: string
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-  readonly enabled: boolean
-  readonly nextRunAtMs?: number | undefined
-  readonly lastRunAtMs?: number | undefined
-  readonly lastSessionId?: Session.ID | undefined
-  readonly lastError?: string | undefined
-  readonly runCount: number
-  readonly recentRuns?:
-    | ReadonlyArray<{
-        readonly taskID: ScheduledTask.ID
-        readonly sessionID?: Session.ID | undefined
-        readonly status: "running" | "completed" | "failed" | "skipped"
-        readonly startedAtMs: number
-        readonly finishedAtMs?: number | undefined
-        readonly errorText?: string | undefined
-      }>
-    | undefined
-}
-export type ScheduleRemoveOperation<E = never> = (input: ScheduleRemoveInput) => Effect.Effect<ScheduleRemoveOutput, E>
-
-export type ScheduleRunNowInput = { readonly scheduleID: ScheduledTask.ID }
-export type ScheduleRunNowOutput = {
-  readonly id: ScheduledTask.ID
-  readonly name?: string | undefined
-  readonly prompt: string
-  readonly spec:
-    | { readonly kind: "once"; readonly atMs: number }
-    | { readonly kind: "daily"; readonly hour: number; readonly minute: number }
-    | { readonly kind: "weekly"; readonly days: ReadonlyArray<number>; readonly hour: number; readonly minute: number }
-    | { readonly kind: "cron"; readonly expr: string }
-  readonly session: "new" | "reuse"
-  readonly timezone: string
-  readonly agentId?: Agent.ID | undefined
-  readonly model?: Model.Ref | undefined
-  readonly directory: AbsolutePath
-  readonly enabled: boolean
-  readonly nextRunAtMs?: number | undefined
-  readonly lastRunAtMs?: number | undefined
-  readonly lastSessionId?: Session.ID | undefined
-  readonly lastError?: string | undefined
-  readonly runCount: number
-  readonly recentRuns?:
-    | ReadonlyArray<{
-        readonly taskID: ScheduledTask.ID
-        readonly sessionID?: Session.ID | undefined
-        readonly status: "running" | "completed" | "failed" | "skipped"
-        readonly startedAtMs: number
-        readonly finishedAtMs?: number | undefined
-        readonly errorText?: string | undefined
-      }>
-    | undefined
-}
-export type ScheduleRunNowOperation<E = never> = (input: ScheduleRunNowInput) => Effect.Effect<ScheduleRunNowOutput, E>
-
-export interface ScheduleApi<E = never> {
-  readonly list: ScheduleListOperation<E>
-  readonly get: ScheduleGetOperation<E>
-  readonly create: ScheduleCreateOperation<E>
-  readonly update: ScheduleUpdateOperation<E>
-  readonly remove: ScheduleRemoveOperation<E>
-  readonly runNow: ScheduleRunNowOperation<E>
-}
-
 export type GlobalAutoApproveGetOutput = { readonly enabled: boolean }
 export type GlobalAutoApproveGetOperation<E = never> = () => Effect.Effect<GlobalAutoApproveGetOutput, E>
 
@@ -2368,7 +2119,6 @@ export type EventSubscribeInput = {
         | "credential.updated"
         | "credential.switched"
         | "integration.updated"
-        | "schedule.changed"
         | "provider.updated"
         | "model.updated"
         | "agent.updated"
@@ -2804,6 +2554,18 @@ export type ExperimentalAutomationRunOperation<E = never> = (
   input: ExperimentalAutomationRunInput,
 ) => Effect.Effect<ExperimentalAutomationRunOutput, E>
 
+export type ExperimentalAutomationUpdateInput = {
+  readonly automationID: Automation.ID
+  readonly name: string
+  readonly trigger: Automation.Trigger
+  readonly action: Automation.ActionInput
+  readonly expires: string | null
+}
+export type ExperimentalAutomationUpdateOutput = Automation.Info
+export type ExperimentalAutomationUpdateOperation<E = never> = (
+  input: ExperimentalAutomationUpdateInput,
+) => Effect.Effect<ExperimentalAutomationUpdateOutput, E>
+
 export type ExperimentalAutomationDeleteInput = { readonly automationID: Automation.ID }
 export type ExperimentalAutomationDeleteOutput = void
 export type ExperimentalAutomationDeleteOperation<E = never> = (
@@ -3117,6 +2879,7 @@ export interface ExperimentalApi<E = never> {
     readonly pause: ExperimentalAutomationPauseOperation<E>
     readonly resume: ExperimentalAutomationResumeOperation<E>
     readonly run: ExperimentalAutomationRunOperation<E>
+    readonly update: ExperimentalAutomationUpdateOperation<E>
     readonly delete: ExperimentalAutomationDeleteOperation<E>
   }
   readonly artifacts: {
@@ -3692,7 +3455,6 @@ export interface AppApi<E = never> {
   readonly credential: CredentialApi<E>
   readonly project: ProjectApi<E>
   readonly form: FormApi<E>
-  readonly schedule: ScheduleApi<E>
   readonly global: GlobalApi<E>
   readonly permission: PermissionApi<E>
   readonly file: FileApi<E>

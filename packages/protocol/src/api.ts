@@ -36,7 +36,6 @@ import { WorktreeGroup } from "./groups/worktree.js"
 import { VcsGroup } from "./groups/vcs.js"
 import { MigrationGroup } from "./groups/migration.js"
 import { ConfigGroup } from "./groups/config.js"
-import { ScheduleGroup } from "./groups/scheduled-task.js"
 import { GlobalGroup } from "./groups/global.js"
 
 type LocationGroups<LocationId extends HttpApiMiddleware.AnyId> =
@@ -106,7 +105,6 @@ type ApiGroups<
   | typeof VoiceGroup
   | typeof ExperimentalGroup
   | typeof CredentialGroup
-  | typeof ScheduleGroup
   | typeof GlobalGroup
   | typeof ProjectGroup
   | LocationGroups<LocationId>
@@ -186,7 +184,6 @@ const makeApiFromGroup = <
     .add(CredentialGroup)
     .add(ProjectGroup)
     .add(makeFormGroup(locationMiddleware))
-    .add(ScheduleGroup)
     .add(GlobalGroup)
     .add(makePermissionGroup(locationMiddleware, sessionLocationMiddleware))
     .add(FileSystemGroup.middleware(locationMiddleware))

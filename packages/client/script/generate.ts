@@ -43,7 +43,6 @@ import { PtyTicket } from "@opencode/schema/pty-ticket"
 import { Question } from "@opencode/schema/question"
 import { Reference } from "@opencode/schema/reference"
 import { AbsolutePath, RelativePath } from "@opencode/schema/schema"
-import { ID } from "@opencode/schema/scheduled-task"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionInbox } from "@opencode/schema/session-inbox"
@@ -104,11 +103,6 @@ const effectTypeReferences = [
   ...namespaceTypes("PtyTicket", "@opencode/schema/pty-ticket", PtyTicket),
   ...namespaceTypes("Question", "@opencode/schema/question", Question),
   ...namespaceTypes("Reference", "@opencode/schema/reference", Reference),
-  {
-    schema: ID.annotate({ identifier: "ScheduledTask.ID" }),
-    name: "ScheduledTask.ID",
-    import: 'import type { Schedule as ScheduledTask } from "@opencode/schema/scheduled-task"',
-  },
   ...namespaceTypes("Session", "@opencode/schema/session", Session),
   ...namespaceTypes("SessionMessage", "@opencode/schema/session-message", SessionMessage),
   ...namespaceTypes("SessionInbox", "@opencode/schema/session-inbox", SessionInbox),
@@ -127,28 +121,11 @@ const effectTypeReferences = [
   typeReference("RelativePath", "@opencode/schema/schema", RelativePath),
 ]
 
-// Preserve the fork's published schedule schema type names until the next minor release.
-const promiseOutput = emitPromise(promiseContract, { mutableOutputs: true })
-const scheduleAliases = ["SpecOnce", "SpecDaily", "SpecWeekly", "SpecCron", "SessionMode", "RunStatus", "Spec", "Run"]
-const promiseWithScheduleAliases = {
-  ...promiseOutput,
-  files: promiseOutput.files.map((file) =>
-    file.path !== "types.ts"
-      ? file
-      : {
-          ...file,
-          content: file.content + "\n" + scheduleAliases.map((name) =>
-            `/** @deprecated Use \`ScheduledTask${name}\`. Removed in the next minor. */\nexport type Schedule${name} = ScheduledTask${name}\n`,
-          ).join("\n"),
-        },
-  ),
-}
-
 await Effect.runPromise(
   Effect.all(
     [
       write(
-        promiseWithScheduleAliases,
+        emitPromise(promiseContract, { mutableOutputs: true }),
         fileURLToPath(new URL("../src/promise/generated", import.meta.url)),
       ),
       write(

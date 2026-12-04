@@ -24,6 +24,18 @@ Body:
 
 Returns: `{ data: Automation.Info }`
 
+## POST /api/experimental/automation/{automationID}/update (experimental)
+
+Replace an automation's name, trigger, action, and expiry. The action type cannot change, and an event automation keeps its trigger. A future trigger re-activates a paused or completed automation.
+
+Body:
+- `name: string` A short label shown in lists.
+- `trigger: Automation.Trigger`
+- `action: Automation.ActionInput`
+- `expires: string | null` When it stops for good. `null` removes the expiry.
+
+Returns: `{ data: Automation.Info }`
+
 ## GET /api/experimental/automation/{automationID} (experimental)
 
 Read one automation.
@@ -54,12 +66,24 @@ Run an active timer automation once now. Its schedule stays as it was, so it sti
 
 Returns: `{ data: Automation.Info }`
 
+## POST /api/experimental/automation/{automationID}/update (experimental)
+
+Replace an automation's name, trigger, action, and expiry. The action type cannot change, and an event automation keeps its trigger. A future trigger re-activates a paused or completed automation.
+
+Body:
+- `name: string` A short label shown in lists.
+- `trigger: Automation.Trigger`
+- `action: Automation.ActionInput`
+- `expires: string` When it stops for good: an instant, a wall-clock time in tz, or "in 8 hours". null removes the expiry.
+
+Returns: `{ data: Automation.Info }`
+
 ## Types
 
 - `Automation.ActionInput`: `Automation.PromptActionInput | Automation.CodeActionInput | Automation.ShellActionInput` What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode; { type: "shell", command } runs a fixed shell command.
 - `Automation.CodeActionInput`: `{ type: "code"; code: string; args?: unknown }`
 - `Automation.Info`: `{ id, name, projectID, sessionID, directory, trigger, tz, action, expires, status, nextDueAt, runCount, lastRunAt, lastOutcome, lastOutput, state, time }`
-- `Automation.PromptActionInput`: `{ type: "prompt"; prompt: string; to?: Automation.Target }`
+- `Automation.PromptActionInput`: `{ type: "prompt"; prompt: string; to?: Automation.Target; model?: Model.Ref }`
 - `Automation.ShellActionInput`: `{ type: "shell"; command: string }`
 - `Automation.Target`: `{ session: string; subagent?: unknown } | { subagent: string; session?: unknown }`
 - `Automation.Trigger`: `Automation.Trigger.At | Automation.Trigger.Every | Automation.Trigger.Cron | Automation.Trigger.Event` When it runs: { type: "at", at: "in 20 minutes" | "2026-10-27T09:00" }, { type: "every", every: "1 hour" } or { type: "cron", cron: "0 9 * * 1-5" }, each with an optional tz. Or { type: "event", server, event, args? } for a connected MCP server advertising push delivery.
@@ -67,3 +91,4 @@ Returns: `{ data: Automation.Info }`
 - `Automation.Trigger.Cron`: `{ type: "cron"; cron: string; tz?: string }`
 - `Automation.Trigger.Event`: `{ type: "event"; server: string; event: string; args?: Record<string, unknown> }`
 - `Automation.Trigger.Every`: `{ type: "every"; every: string; tz?: string }`
+- `Model.Ref`: `{ id: string; providerID: string; variant?: string }`

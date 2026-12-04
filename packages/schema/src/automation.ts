@@ -2,6 +2,7 @@ export * as Automation from "./automation.js"
 
 import { Duration, Option, Schema } from "effect"
 import { Agent } from "./agent.js"
+import { Model } from "./model.js"
 import { ascending } from "./identifier.js"
 import { ProjectID } from "./project-id.js"
 import { DateTimeUtcFromMillis, NonNegativeInt, optional, statics } from "./schema.js"
@@ -81,7 +82,12 @@ export const runSessionID = (id: ID, run: number) => SessionID.make(`ses_${id}_$
 /** Whether a Session is a `{ subagent }` run's child, which finishes without reporting to or waking its parent. */
 export const isRunSession = (sessionID: SessionID) => sessionID.startsWith("ses_aut_")
 
-export const PromptAction = Schema.Struct({ type: Schema.tag("prompt"), prompt: Schema.String, to: Target }).annotate({
+export const PromptAction = Schema.Struct({
+  type: Schema.tag("prompt"),
+  prompt: Schema.String,
+  to: Target,
+  model: Model.Ref.pipe(optional),
+}).annotate({
   identifier: "Automation.Action.Prompt",
 })
 export interface PromptAction extends Schema.Schema.Type<typeof PromptAction> {}
@@ -161,6 +167,10 @@ export const PromptActionInput = Schema.Struct({
     description:
       'Where the prompt goes: { session: "ses_..." }, or { subagent: "<agent>" } to start a new child of the creating Session with that agent each run. Defaults to the creating Session.',
   }),
+  model: Model.Ref.pipe(optional).annotate({
+    description:
+      "The model that runs the prompt, as { id, providerID } (optionally variant). A new-session run is created with it; an existing target session is switched to it before the prompt is sent. Defaults to the session's own model.",
+  }),
 }).annotate({ identifier: "Automation.PromptActionInput" })
 export interface PromptActionInput extends Schema.Schema.Type<typeof PromptActionInput> {}
 
@@ -222,3 +232,17 @@ export const CreateInput = Schema.Struct({
   ...Request.fields,
 }).annotate({ identifier: "Automation.CreateInput" })
 export interface CreateInput extends Schema.Schema.Type<typeof CreateInput> {}
+
+/**
+ * A full replacement of an automation's definition: its name, trigger, action, and expiry. `expires` is
+ * explicit so null can clear it, unlike create where an absent value means none.
+ */
+export const UpdateInput = Schema.Struct({
+  name: Request.fields.name,
+  trigger: Request.fields.trigger,
+  action: Request.fields.action,
+  expires: Schema.Union([Schema.String, Schema.Null]).annotate({
+    description: 'When it stops for good: an instant, a wall-clock time in tz, or "in 8 hours". null removes the expiry.',
+  }),
+}).annotate({ identifier: "Automation.UpdateInput" })
+export interface UpdateInput extends Schema.Schema.Type<typeof UpdateInput> {}

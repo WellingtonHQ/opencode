@@ -19,11 +19,13 @@ import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Bus } from "@opencode/core/bus"
 import { Location } from "@opencode/core/location"
 import { Machines } from "@opencode/core/machine/machines"
+import { Model } from "@opencode/core/model"
 import { Permission } from "@opencode/core/permission"
 import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { PermissionSaved } from "@opencode/core/permission/saved"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
+import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { SessionEvent } from "@opencode/core/session/event"
@@ -465,6 +467,94 @@ describe("Automation", () => {
     }),
   )
 
+  it.effect("replaces an automation's definition and re-activates a completed one", () =>
+    Effect.gen(function* () {
+      yield* setTime("2026-11-01T12:00:00Z")
+      const automations = yield* setup()
+      const automation = yield* automations.create({
+        sessionID,
+        name: "brief",
+        trigger: { type: "at", at: "2026-11-01T12:30:00Z" },
+        action: prompt("brief"),
+      })
+
+      yield* TestClock.adjust("31 minutes")
+      yield* automations.tick
+      expect(yield* automations.get(automation.id)).toMatchObject({ status: "done" })
+
+      // The fired time is in the past now, so it must be replaced, not kept.
+      expect(
+        yield* Effect.flip(
+          automations.update(automation.id, {
+            name: "brief",
+            trigger: { type: "at", at: "2026-11-01T12:30:00Z" },
+            action: prompt("brief"),
+            expires: null,
+          }),
+        ),
+      ).toMatchObject({ _tag: "Automation.InvalidError", reason: "Time is in the past: 2026-11-01T12:30:00Z" })
+
+      const updated = yield* automations.update(automation.id, {
+        name: "brief v2",
+        trigger: every("2 hours"),
+        action: prompt("brief v2"),
+        expires: "2026-11-02T12:00:00Z",
+      })
+      expect(updated).toMatchObject({
+        name: "brief v2",
+        status: "active",
+        trigger: { type: "every", every: "2 hours" },
+        action: { type: "prompt", prompt: "brief v2", to: { session: sessionID } },
+        tz: "America/New_York",
+      })
+      expect(iso(updated.nextDueAt)).toBe("2026-11-01T14:31:00.000Z")
+      expect(iso(updated.expires)).toBe("2026-11-02T12:00:00.000Z")
+
+      const cleared = yield* automations.update(automation.id, {
+        name: "brief v2",
+        trigger: every("2 hours"),
+        action: prompt("brief v2"),
+        expires: null,
+      })
+      expect(cleared.expires).toBeUndefined()
+    }),
+  )
+
+  it.effect("keeps an automation's action type on update", () =>
+    Effect.gen(function* () {
+      const automations = yield* setup()
+      const automation = yield* automations.create({
+        sessionID,
+        name: "watch",
+        trigger: every("1 hour"),
+        action: code("return"),
+      })
+
+      expect(
+        yield* Effect.flip(
+          automations.update(automation.id, {
+            name: "watch",
+            trigger: every("1 hour"),
+            action: prompt("watch"),
+            expires: null,
+          }),
+        ),
+      ).toMatchObject({ _tag: "Automation.InvalidError", reason: "The action type cannot be changed" })
+
+      const updated = yield* automations.update(automation.id, {
+        name: "watch v2",
+        trigger: every("1 hour"),
+        action: code("return { done: true }"),
+        expires: null,
+      })
+      expect(updated).toMatchObject({
+        name: "watch v2",
+        status: "active",
+        action: { type: "code", code: "return { done: true }" },
+      })
+    }),
+  )
+
   it.effect("runs an active automation now without moving its schedule", () =>
     Effect.gen(function* () {
       const automations = yield* setup()
@@ -549,6 +639,22 @@ describe("Automation", () => {
         runCount: 1,
         lastOutput: `Target session ${otherID} moved to another project`,
       })
+    }),
+  )
+
+  it.effect("keeps the picked model on a prompt action", () =>
+    Effect.gen(function* () {
+      const automations = yield* setup()
+      yield* insertSession(otherID, enabledDirectory)
+      const model = { id: Model.ID.make("qwen3.8-27b"), providerID: Provider.ID.make("wellingtonhq") }
+      const pinned = yield* automations.create({
+        sessionID,
+        name: "pinned",
+        trigger: every("1 minute"),
+        action: { type: "prompt", prompt: "with model", to: { session: otherID }, model },
+      })
+      expect(pinned.action).toEqual({ type: "prompt", prompt: "with model", to: { session: otherID }, model })
+      yield* automations.remove(pinned.id)
     }),
   )
 

@@ -17,7 +17,6 @@ import { createHomeScrollController } from "./scroll"
 import { createHomeSessionSearchController } from "./sessions/search"
 import { createHomeSessionsController } from "./sessions/controller"
 import { HomeSessions } from "./sessions/region"
-import { SchedulePanel } from "./schedules/panel"
 
 export function Home() {
   const settings = useSettings()
@@ -118,32 +117,24 @@ export function HomeView(props: {
             <Show when={!mobile() && !scoped()}>
               <HomeProjects projects={props.projects} scroll={scroll} />
             </Show>
-            <Show
-              when={props.projects.utility.schedules.open() ? props.home.server.focused() : undefined}
-              keyed
-              fallback={
-                <HomeSessions
-                  sessions={props.sessions}
-                  search={props.search}
-                  scroll={scroll}
-                  searchScope={
-                    scoped() ? (
-                      <HomeProjects
-                        projects={props.projects}
-                        dropdown
-                        scope
-                        // A pick from the column clears the search by pressing outside it, but this picker is inside the
-                        // field. Inline search filters the list in place, so the query carries over to the new project.
-                        onPick={props.searchInline ? undefined : props.search.query.close}
-                      />
-                    ) : undefined
-                  }
-                  searchInline={props.searchInline}
-                />
+            <HomeSessions
+              sessions={props.sessions}
+              search={props.search}
+              scroll={scroll}
+              searchScope={
+                scoped() ? (
+                  <HomeProjects
+                    projects={props.projects}
+                    dropdown
+                    scope
+                    // A pick from the column clears the search by pressing outside it, but this picker is inside the
+                    // field. Inline search filters the list in place, so the query carries over to the new project.
+                    onPick={props.searchInline ? undefined : props.search.query.close}
+                  />
+                ) : undefined
               }
-            >
-              {(server) => <SchedulePanel server={server} defaultDirectory={props.home.selection.value().directory} />}
-            </Show>
+              searchInline={props.searchInline}
+            />
           </div>
         </ScrollView>
         <Show when={props.providerTip}>
@@ -155,8 +146,6 @@ export function HomeView(props: {
           class="flex"
           onOpenSettings={props.projects.utility.settings}
           onOpenHelp={props.projects.utility.help}
-          onToggleSchedules={props.projects.utility.schedules.toggle}
-          schedulesActive={props.projects.utility.schedules.open}
           automations={props.projects.utility.automations}
           language={props.projects.copy.language}
         />

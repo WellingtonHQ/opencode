@@ -27,7 +27,6 @@ import { UsageHandler } from "./handlers/usage"
 import { FlagHandler } from "./handlers/flag"
 import { McpHandler } from "./handlers/mcp"
 import { CredentialHandler } from "./handlers/credential"
-import { ScheduleHandler } from "./handlers/scheduled-task"
 import { GlobalHandler } from "./handlers/global"
 import { ProjectHandler } from "./handlers/project"
 import { WorktreeHandler } from "./handlers/worktree"
@@ -56,7 +55,6 @@ export const handlers = Layer.mergeAll(
   FlagHandler,
   McpHandler,
   CredentialHandler,
-  ScheduleHandler,
   GlobalHandler,
   ProjectHandler,
   FormHandler,

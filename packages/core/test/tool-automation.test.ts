@@ -90,6 +90,26 @@ const memory = () => {
     pause: (id) => update(id, "paused"),
     resume: (id) => update(id, "active"),
     runNow: find,
+    update: (id, input) =>
+      find(id).pipe(
+        Effect.map((info) => {
+          const next = {
+            ...info,
+            name: input.name,
+            trigger: input.trigger,
+            action:
+              input.action.type === "prompt"
+                ? {
+                    ...input.action,
+                    to: input.action.to ?? (info.action.type === "prompt" ? info.action.to : { session: info.sessionID! }),
+                  }
+                : input.action,
+            time: { ...info.time, updated: now },
+          }
+          rows.set(id, next)
+          return next
+        }),
+      ),
     remove: (id) => find(id).pipe(Effect.map(() => void rows.delete(id))),
     enabled: () => Effect.sync(() => config.enabled),
     tick: Effect.void,

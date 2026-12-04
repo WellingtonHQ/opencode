@@ -301,24 +301,6 @@ export class ShellNotFoundError extends Schema.TaggedError<ShellNotFoundError>()
   { httpApiStatus: 404 },
 ) {}
 
-export class ScheduleLimitExceededError extends Schema.TaggedError<ScheduleLimitExceededError>()(
-  "ScheduleLimitExceededError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 409 },
-) {}
-
-// The fork's scheduled-task endpoints keep their own error type; upstream automations use AutomationNotFoundError.
-export class ScheduleNotFoundError extends Schema.TaggedError<ScheduleNotFoundError>()(
-  "ScheduleNotFoundError",
-  {
-    scheduleID: Schema.String,
-    message: Schema.String,
-  },
-  { httpApiStatus: 404 },
-) {}
-
 export class ModelNotFoundError extends Schema.TaggedError<ModelNotFoundError>()(
   "ModelNotFoundError",
   {

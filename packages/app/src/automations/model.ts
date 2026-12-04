@@ -1,9 +1,11 @@
 import { getFilename } from "@opencode/util/path"
 import { displayName } from "@opencode/ui/project-avatar"
+import { useDialog } from "@opencode/ui/context/dialog"
 import { useMutation, useQueryClient } from "@tanstack/solid-query"
-import { createEffect, createMemo, startTransition } from "solid-js"
+import { createComponent, createEffect, createMemo, startTransition } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/runtime/i18n/language"
+import { AutomationDialog } from "./dialog"
 import { formatServerError } from "@/runtime/server/errors"
 import { sessionLabel } from "@/session/title"
 import { showToast } from "@/shell/notifications/toast"
@@ -19,6 +21,7 @@ export function createAutomationsController() {
   const layout = useLayout()
   const language = useLanguage()
   const cache = useQueryClient()
+  const dialog = useDialog()
 
   const [state, set] = createStore<{ query: string; key?: string; showDone: boolean }>({
     query: "",
@@ -118,6 +121,18 @@ export function createAutomationsController() {
     if (target) return { server: target.server, directory: target.directories[0]! }
   })
 
+  // A create form needs the server context, not just the connection, to call the API and list sessions.
+  const createTarget = createMemo(() => {
+    const entry = selected()
+
+    if (entry) return { ctx: entry.ctx, directory: entry.row.directory }
+
+    const preferred = layout.home.selection().server ?? tabs.lastTarget()?.server
+    const target = source.enabled().find((entry) => entry.server === preferred) ?? source.enabled()[0]
+
+    if (target) return { ctx: target.ctx, directory: target.directories[0]! }
+  })
+
   const change = useMutation(() => ({
     mutationFn: async (input: { entry: AutomationEntry; operation: "pause" | "resume" | "run" | "delete" }) => {
       await input.entry.ctx.sdk.api.experimental.automation[input.operation]({ automationID: input.entry.row.id })
@@ -167,6 +182,30 @@ export function createAutomationsController() {
       const start = prefix.length
       const selection = text.length > start ? { start, end: text.length } : undefined
       void tabs.newDraft({ ...target, worktree: target.directory }, text, undefined, { selection })
+    },
+    openCreate() {
+      const target = createTarget()
+
+      if (!target) return
+      const scope = target.ctx.sdk.scope
+      void dialog.show(() =>
+        createComponent(AutomationDialog, {
+          ctx: target.ctx,
+          directory: target.directory,
+          onSaved: () => cache.invalidateQueries({ queryKey: [scope, "automations"], exact: true }),
+        }),
+      )
+    },
+    openEdit(entry: AutomationEntry) {
+      const scope = entry.ctx.sdk.scope
+      void dialog.show(() =>
+        createComponent(AutomationDialog, {
+          ctx: entry.ctx,
+          directory: entry.row.directory,
+          initial: entry.row,
+          onSaved: () => cache.invalidateQueries({ queryKey: [scope, "automations"], exact: true }),
+        }),
+      )
     },
     fixInSession(entry: AutomationEntry) {
       const row = entry.row

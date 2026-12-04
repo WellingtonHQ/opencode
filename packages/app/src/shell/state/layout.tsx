@@ -273,10 +273,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
 
     const [ephemeral, setEphemeral] = createStore<{
       sessionTabPreview: Record<string, string | undefined>
-      homeSchedulesOpen: boolean
     }>({
       sessionTabPreview: {},
-      homeSchedulesOpen: false,
     })
 
     const route = useCurrentRoute()
@@ -533,15 +531,6 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         selection: createMemo(() => store.home.selection),
         setSelection(selection: HomeProjectSelection) {
           setStore("home", "selection", reconcile(selection))
-        },
-        schedules: {
-          open: createMemo(() => ephemeral.homeSchedulesOpen),
-          setOpen(open: boolean) {
-            setEphemeral("homeSchedulesOpen", open)
-          },
-          toggle() {
-            setEphemeral("homeSchedulesOpen", (x) => !x)
-          },
         },
         /** Opening Home with its shortcut focuses session search, so typing filters immediately. */
         searchFocus: {

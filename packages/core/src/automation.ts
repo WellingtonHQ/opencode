@@ -40,9 +40,11 @@ import {
   Status,
   Target,
   Trigger,
+  UpdateInput,
 } from "@opencode/schema/automation"
 import type { ProjectID } from "@opencode/schema/project-id"
 import { AbsolutePath } from "@opencode/schema/schema"
+import { Model } from "@opencode/schema/model"
 import { Agent } from "./agent.js"
 import { type Invocation, matchesAuthor } from "./automation/author.js"
 import { AutomationCode } from "./automation/code.js"
@@ -67,7 +69,7 @@ import { SessionInboxTable } from "./session/sql.js"
 import { SubagentDepth } from "./session/subagent-depth.js"
 import { ShellResult } from "./shell/result.js"
 
-export { Action, ActionInput, CreateInput, ID, Info, Outcome, Request, Status, Target, Trigger }
+export { Action, ActionInput, CreateInput, ID, Info, Outcome, Request, Status, Target, Trigger, UpdateInput }
 
 export class NotFoundError extends Schema.TaggedError<NotFoundError>()("Automation.NotFoundError", {
   automationID: ID,
@@ -117,6 +119,14 @@ export interface Interface {
   readonly resume: (id: ID) => Effect.Effect<Info, NotFoundError | DisabledError>
   /** Runs an active timer automation once now, leaving its schedule as it was. Event watches can't run now. */
   readonly runNow: (id: ID) => Effect.Effect<Info, NotFoundError | DisabledError | InvalidError>
+  /**
+   * Replaces an automation's name, trigger, action, and expiry. The action type cannot change. A future
+   * trigger re-activates a paused or completed automation; a fired `at` must be given a new time.
+   */
+  readonly update: (
+    id: ID,
+    input: UpdateInput,
+  ) => Effect.Effect<Info, NotFoundError | DisabledError | InvalidError | Session.NotFoundError | Permission.Error>
   readonly remove: (id: ID) => Effect.Effect<void, NotFoundError | DisabledError>
   /** Whether automations are enabled in the config of `directory`. */
   readonly enabled: (directory: string) => Effect.Effect<boolean, FileSystem.DirectoryNotFoundError>
@@ -406,7 +416,7 @@ const layer = Layer.effect(
       return done || finished(row, next) ? { status: "done" as const, next_due_at: null } : { next_due_at: next }
     }
 
-    const promptTarget = Effect.fnUntraced(function* (row: Row, to: Target) {
+    const promptTarget = Effect.fnUntraced(function* (row: Row, to: Target, model?: Model.Ref) {
       if (to.session !== undefined) {
         const target = yield* existing(to.session)
         if (!target) return yield* new InvalidError({ reason: `Target session ${to.session} no longer exists` })
@@ -428,7 +438,7 @@ const layer = Layer.effect(
         id: runSessionID(row.id, row.run_count + 1),
         parentID: owner.id,
         agent: agent.id,
-        model: agent.model ?? owner.model,
+        model: model ?? agent.model ?? owner.model,
         title: row.name,
       })
       // Session.create adopts an existing ID, even if its caller requested a different parent or agent.
@@ -591,7 +601,7 @@ const layer = Layer.effect(
                 ...advance(row, now, false, event, manual),
                 time_updated: now,
               })
-            const target = yield* promptTarget(row, action.to)
+            const target = yield* promptTarget(row, action.to, action.model)
             // Only an unchanging timer prompt can be coalesced. Re-wake it in case the first wake was lost.
             if (!event && action.to.session && row.last_message_id && (yield* pending(row.last_message_id))) {
               yield* execution.wake(target)
@@ -602,6 +612,8 @@ const layer = Layer.effect(
                 time_updated: now,
               })
             }
+            // A picked model runs the prompt with it: a new-session run was created with it, so this is a no-op there.
+            if (action.model) yield* sessions.switchModel({ sessionID: target, model: action.model })
             return yield* admit(target, text, { last_output: deliverySummary(target, action.to.subagent) })
           }
 
@@ -1087,7 +1099,7 @@ const layer = Layer.effect(
 
     /** Resolves a prompt target or authorizes an unattended action. */
     const resolveAction = Effect.fnUntraced(function* (
-      input: CreateInput,
+      input: Pick<CreateInput, "name" | "action">,
       owner: SessionSchema.Info | undefined,
       trigger: Trigger,
       directory: string,
@@ -1109,7 +1121,7 @@ const layer = Layer.effect(
               return yield* new InvalidError({ reason: "A prompt to a subagent needs a session to be its parent" })
             yield* subagent(owner, to.subagent, invocation)
           }
-          return { type: "prompt" as const, prompt: action.prompt, to }
+          return { type: "prompt" as const, prompt: action.prompt, to, model: action.model }
         }
         case "shell": {
           if (!owner) return yield* new InvalidError({ reason: "A shell action needs a session" })
@@ -1316,6 +1328,65 @@ const layer = Layer.effect(
             })
           }),
         )
+        return toInfo(yield* find(id))
+      }),
+      update: Effect.fn("Automation.update")(function* (id, input) {
+        const row = yield* findVisible(id)
+        // Re-authorization is tied to the creating session's authority, so the action type cannot change.
+        if (row.action.type !== input.action.type)
+          return yield* new InvalidError({ reason: "The action type cannot be changed" })
+        // An event watch's server and event are part of its authorization; only the same watch can be kept.
+        const trigger = input.trigger
+        if (
+          row.trigger.type === "event" &&
+          (trigger.type !== "event" || trigger.server !== row.trigger.server || trigger.event !== row.trigger.event)
+        )
+          return yield* new InvalidError({ reason: "An event automation's trigger cannot be changed" })
+        const directory = row.directory
+        const missingDirectory = () => Effect.fail(new InvalidError({ reason: `Directory does not exist: ${directory}` }))
+        const config = yield* settings(directory).pipe(
+          Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory),
+        )
+        if (!config.enabled) return yield* new DisabledError()
+        const zone = yield* resolveZone((trigger.type === "event" ? undefined : trigger.tz) ?? config.timezone)
+        const now = yield* Clock.currentTimeMillis
+        const first = yield* firstDue(trigger, input.action, zone, now)
+        const expiresAt =
+          input.expires === null
+            ? null
+            : yield* Option.match(parseTime(input.expires, zone, now), {
+                onNone: () => Effect.fail(new InvalidError({ reason: `Invalid time: ${input.expires}` })),
+                onSome: Effect.succeed,
+              })
+        if (expiresAt !== null && (first.due ?? now) > expiresAt)
+          return yield* new InvalidError({ reason: "The automation expires before it first runs" })
+        const owner = row.session_id === null ? undefined : yield* existing(row.session_id)
+        const action = yield* resolveAction(input, owner, first.trigger, directory, row.project_id).pipe(
+          Effect.catchTag("FileSystem.DirectoryNotFoundError", missingDirectory),
+        )
+        const done =
+          (trigger.type !== "event" &&
+            (first.due === null || finished({ expires_at: expiresAt }, first.due ?? undefined))) ||
+          (expiresAt !== null && expiresAt <= now)
+        yield* db
+          .update(AutomationTable)
+          .set({
+            name: input.name,
+            trigger: first.trigger,
+            tz: DateTime.zoneToString(zone),
+            action,
+            expires_at: expiresAt,
+            next_due_at: first.due,
+            status: done ? "done" : "active",
+            failures: 0,
+            retry_at: null,
+            time_updated: now,
+          })
+          .where(eq(AutomationTable.id, id))
+          .run()
+          .pipe(Effect.orDie)
+        if (row.trigger.type !== trigger.type) yield* FiberMap.remove(watches, id)
+        yield* doorbell.open
         return toInfo(yield* find(id))
       }),
       remove: Effect.fn("Automation.remove")(function* (id) {

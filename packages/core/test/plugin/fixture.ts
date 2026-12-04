@@ -36,7 +36,6 @@ import { Provider } from "@opencode/core/provider"
 import { PushList } from "@opencode/core/push/list"
 import { PushSender } from "@opencode/core/push/sender"
 import { Session } from "@opencode/core/session"
-import { ScheduleTask } from "@opencode/core/scheduled-task"
 import { EnvironmentVariables } from "@opencode/core/environment-variables"
 import { SessionInbox } from "@opencode/core/session/inbox"
 import { SharedCache } from "@opencode/core/shared-cache"
@@ -149,7 +148,6 @@ export const makePluginTestLayer = (
       Mcp.node,
       SessionInbox.node,
       Session.node,
-      ScheduleTask.node,
       SharedCache.node,
       InstructionEntry.node,
       PersistentPty.node,

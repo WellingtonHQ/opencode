@@ -1,4 +1,4 @@
-import { createMemo, For, type Accessor, type JSX, onCleanup, Show, splitProps } from "solid-js"
+import { createMemo, For, type JSX, onCleanup, Show, splitProps } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { Popover } from "@kobalte/core/popover"
@@ -81,8 +81,6 @@ export type HomeProjectsViewProps = {
   onHideProject: (server: ServerConnection.Any, project: LocalProject) => void
   onOpenSettings: () => void
   onOpenHelp: () => void
-  onToggleSchedules: () => void
-  schedulesActive: Accessor<boolean>
   /** Opens Automations; surfaces without it (pages) leave the entry out. */
   automations?: HomeAutomationsEntry
   /** With `dropdown`, opens the panel from a compact picker at the end of Home's search field. */
@@ -208,10 +206,6 @@ export function HomeProjectsView(props: HomeProjectsViewProps) {
               }}
               onOpenHelp={() => {
                 props.onOpenHelp()
-                setState("open", false)
-              }}
-              onToggleSchedules={() => {
-                props.onToggleSchedules()
                 setState("open", false)
               }}
             />
@@ -393,8 +387,6 @@ function HomeProjectsPanel(props: HomeProjectsViewProps) {
         class={props.dropdown ? "mt-4 shrink-0" : "mb-8 mt-4 hidden shrink-0 lg:flex"}
         onOpenSettings={props.onOpenSettings}
         onOpenHelp={props.onOpenHelp}
-        onToggleSchedules={props.onToggleSchedules}
-        schedulesActive={props.schedulesActive}
         automations={props.automations}
         language={props.language}
       />
@@ -409,8 +401,6 @@ export function HomeUtilityNav(props: {
   classList?: Record<string, boolean>
   onOpenSettings: () => void
   onOpenHelp: () => void
-  onToggleSchedules: () => void
-  schedulesActive: Accessor<boolean>
   automations?: HomeAutomationsEntry
   language: ReturnType<typeof useLanguage>
 }) {
@@ -430,16 +420,6 @@ export function HomeUtilityNav(props: {
           <span class={HOME_PROJECT_NAV_LABEL}>{props.language.t("automations.title")}</span>
         </HomeProjectNavButton>
       </Show>
-      <HomeProjectNavButton
-        type="button"
-        data-selected={props.schedulesActive() ? "" : undefined}
-        aria-pressed={props.schedulesActive()}
-        classList={{ "text-v2-text-text-faint [&>[data-slot=icon-svg]]:text-v2-icon-icon-muted": !props.schedulesActive() }}
-        onClick={props.onToggleSchedules}
-      >
-        <Icon name="status" size="small" />
-        <span class={HOME_PROJECT_NAV_LABEL}>{props.language.t("sidebar.schedules")}</span>
-      </HomeProjectNavButton>
       <HomeProjectNavButton
         type="button"
         class="text-v2-text-text-faint [&>[data-slot=icon-svg]]:text-v2-icon-icon-muted"

@@ -19,51 +19,6 @@ import { APP_READY_TIMEOUT, expectAppVisible } from "../utils/waits"
 
 test.use({ serviceWorkers: "block" })
 
-test("scheduled prompts remain global and can run or edit an existing task", async ({ page }) => {
-  const calls: { method: string; path: string; body: unknown }[] = []
-
-  const tasks = [
-    { id: "task_first", name: "Daily report", prompt: "Prepare report", spec: { kind: "daily", hour: 9, minute: 0 }, session: "reuse", timezone: "UTC", agentId: "build", model: { providerID: "opencode", id: "test" }, directory: "C:/OpenCode/Schedules", enabled: true, runCount: 1, recentRuns: [{ taskID: "task_first", status: "completed", startedAtMs: T0 }] },
-    { id: "task_other", name: "Other project", prompt: "Other work", spec: { kind: "daily", hour: 10, minute: 0 }, session: "new", timezone: "UTC", directory: "C:/OpenCode/Other", enabled: false, runCount: 0 },
-  ]
-
-  const task = page.getByRole("button", { name: /Daily report/ })
-  const schedules = page.getByRole("button", { name: "Schedules", exact: true })
-  await mockWorkspace(page, {
-    name: "Schedules",
-    schedule: (request) => {
-
-      calls.push(request)
-
-      return { status: 200, body: request.method === "GET" ? tasks : tasks[0] }
-    },
-  })
-  await page.goto("/")
-  await schedules.click()
-  await expect(task).toBeVisible()
-  await expect(page.getByRole("button", { name: /Other project/ })).toBeVisible()
-  await expect(page.getByLabel("Completed", { exact: true })).toBeVisible()
-  await task.locator("..").getByRole("button", { name: "Run now" }).click()
-  await expect.poll(() => calls.some((call) => call.path === "/api/schedule/task_first/run-now" && call.method === "POST")).toBe(true)
-  // Home settles its project selection shortly after load, which closes the schedules panel; reopen it
-  // when that happened so the edit acts on a panel that stays open.
-
-  if ((await schedules.getAttribute("aria-pressed")) !== "true") await schedules.click()
-  await expect(task).toBeVisible()
-  await task.click()
-  const dialog = page.getByRole("dialog")
-  await expect(dialog.getByText("Edit schedule", { exact: true })).toBeVisible()
-  await expect(dialog.getByRole("button", { name: "Reuse session" })).toHaveAttribute("aria-pressed", "true")
-  await dialog.getByRole("button", { name: "New session" }).click()
-  await dialog.getByRole("button", { name: "Save" }).click()
-  await expect.poll(() => calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
-    session: "new",
-    agentId: "build",
-    model: { providerID: "opencode", id: "test" },
-    directory: "C:/OpenCode/Schedules",
-  })
-})
-
 const row = (page: Page, title: string) =>
   page.locator('[data-component="home-session-row"]').filter({ hasText: title })
 
