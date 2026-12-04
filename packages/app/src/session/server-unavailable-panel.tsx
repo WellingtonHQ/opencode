@@ -63,6 +63,7 @@ export function ServerSignedOutPanel(props: { conn: ServerConnection.Any }) {
 
     if (conn.type !== "http") return
     const signInUrl = serverSignInUrl(conn)
+
     if (signInUrl) return window.location.assign(signInUrl)
     void import("@/servers/connect/dialog").then(({ DialogServer }) =>
       dialog.show(() => <DialogServer mode="edit" server={conn} />),

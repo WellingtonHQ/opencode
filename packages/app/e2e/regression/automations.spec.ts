@@ -175,6 +175,7 @@ test("creates an automation from the form with a pinned model", async ({ page })
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole("button", { name: /Nightly smoke/ })).toBeVisible()
 })
+
 test("edits an automation's name, schedule, model and expiry from the inspector", async ({ page }) => {
   const directory = "C:/OpenCode/Forge"
   const updates: unknown[] = []

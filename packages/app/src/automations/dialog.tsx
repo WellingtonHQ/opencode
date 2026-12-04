@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createResource, Show, type Component } from "solid-js"
 import { createStore } from "solid-js/store"
+import { Match } from "effect"
 import { Button } from "@opencode/ui/button"
 import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "@opencode/ui/dialog"
 import { Divider } from "@opencode/ui/divider"
@@ -28,6 +29,7 @@ type ModelOption = { key: string; name: string; group: string }
 
 // A form-created automation has no creating Session, so its prompt can only target an existing one.
 const SESSION_MODEL = "__session_model__"
+
 // A saved model the catalog no longer lists: keep it selectable so saving does not drop it.
 const CURRENT_MODEL = "__current_model__"
 
@@ -49,7 +51,13 @@ export const AutomationDialog: Component<{
   const subagentTarget = initialAction?.type === "prompt" ? initialAction.to.subagent : undefined
   const initialModel = initialAction?.type === "prompt" ? initialAction.model : undefined
   const initialTrigger = initial?.trigger
-  const initialKind: Kind = initialTrigger?.type === "at" ? "once" : initialTrigger?.type === "cron" ? "cron" : "every"
+
+  // SAFETY: the handlers only return the three Kind literals; Effect 4 Unify widens them to string.
+  const initialKind: Kind = Match.value(initialTrigger?.type).pipe(
+    Match.when("at", () => "once"),
+    Match.when("cron", () => "cron"),
+    Match.orElse(() => "every"),
+  ) as Kind
 
   const [form, setForm] = createStore({
     name: initial?.name ?? "",
@@ -73,6 +81,7 @@ export const AutomationDialog: Component<{
 
   const [sessions] = createResource(async () => {
     if (editing && !actionIsPrompt) return []
+
     const response = await props.ctx.sdk.api.session.list({
       directory: props.directory,
       parentID: null,
@@ -187,6 +196,14 @@ export const AutomationDialog: Component<{
   const eventLabel = () =>
     initial && initial.trigger.type === "event" ? triggerLabel(initial, language) : undefined
 
+  // The read-only body of a code/shell action, shown in edit mode.
+  const actionText = () =>
+    Match.value(initialAction).pipe(
+      Match.when({ type: "code" }, (action) => action.code),
+      Match.when({ type: "shell" }, (action) => action.command),
+      Match.orElse(() => ""),
+    )
+
   const ready = () =>
     form.name.trim() !== "" &&
     (actionIsPrompt
@@ -227,13 +244,24 @@ export const AutomationDialog: Component<{
 
     const name = form.name.trim()
     const expires = form.expires.trim()
+
     // An event watch's trigger is part of its authorization; the form keeps it as-is.
     const trigger =
       initial && initial.trigger.type === "event"
         ? initial.trigger
         : buildTrigger(triggerValue().trim(), form.timezone.trim() || undefined)
 
+    const base = {
+      directory: props.directory,
+      name,
+      trigger,
+      action: createAction(),
+    }
+
+    const create: ExperimentalAutomationCreateInput = expires === "" ? base : { ...base, expires }
+
     setForm({ error: undefined, busy: true })
+
     const request =
       editing && initial
         ? props.ctx.sdk.api.experimental.automation.update({
@@ -243,13 +271,7 @@ export const AutomationDialog: Component<{
             action: editAction(),
             expires: expires === "" ? null : expires,
           })
-        : props.ctx.sdk.api.experimental.automation.create({
-            directory: props.directory,
-            name,
-            trigger,
-            action: createAction(),
-            ...(expires === "" ? {} : { expires }),
-          })
+        : props.ctx.sdk.api.experimental.automation.create(create)
 
     void request
       .then(() => {
@@ -287,11 +309,7 @@ export const AutomationDialog: Component<{
                 dir="ltr"
                 class="m-0 overflow-auto rounded-[6px] bg-v2-background-bg-layer-01 px-3 py-2 font-mono text-[12px] leading-5 text-v2-text-text-base select-text"
               >
-                {initialAction?.type === "code"
-                  ? initialAction.code
-                  : initialAction?.type === "shell"
-                    ? initialAction.command
-                    : ""}
+                {actionText()}
               </pre>
               <span class="text-12-medium text-text-weak">{language.t("automations.edit.actionReadOnly")}</span>
             </Field>
