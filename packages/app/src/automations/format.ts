@@ -156,9 +156,5 @@ export function statusLabel(row: AutomationInfo, t: Language["t"]) {
 const rank = { active: 0, paused: 1, done: 2 }
 
 export function compareAutomations(a: AutomationInfo, b: AutomationInfo) {
-  return (
-    rank[a.status] - rank[b.status] ||
-    (a.status === "active" ? (a.nextDueAt ?? Infinity) - (b.nextDueAt ?? Infinity) : 0) ||
-    b.time.updated - a.time.updated
-  )
+  return rank[a.status] - rank[b.status] || a.name.localeCompare(b.name)
 }
