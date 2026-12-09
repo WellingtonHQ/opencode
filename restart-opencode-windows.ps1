@@ -29,15 +29,37 @@ if ($WhatIf) {
   exit 0
 }
 
-if ($processes.Count) {
-  $processes | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-  # Stop-Process can return before Windows has finished terminating the processes.
-  Wait-Process -Id @($processes.ProcessId) -Timeout 10 -ErrorAction SilentlyContinue
-  $remaining = @(Get-CimInstance Win32_Process -Filter "Name = 'OpenCode Dev.exe'" | Where-Object { $_.ExecutablePath -ieq $desktop })
-  if ($remaining.Count) { throw 'OpenCode Desktop is still running. Close it and try again.' }
+$deadline = [DateTime]::UtcNow.AddSeconds(10)
+$stopErrors = @()
+$desktopMayBeRunning = $false
+while ($processes.Count) {
+  # Stop the parent first so it cannot replace a child while shutdown is in progress.
+  # Stop-Process can hang on a wedged process, so bound each attempt to 3 seconds.
+  $ids = @($processes.ProcessId)
+  $processes | Sort-Object { if ($_.ParentProcessId -in $ids) { 1 } else { 0 } } | ForEach-Object {
+    $processId = $_.ProcessId
+    try {
+      Stop-Process -Id $processId -Force -ErrorAction Stop -Wait -Timeout 3
+    } catch {
+      $stopErrors += "PID ${processId}: $($_.Exception.Message)"
+    }
+  }
+  Start-Sleep -Milliseconds 250
+  $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'OpenCode Dev.exe'" | Where-Object { $_.ExecutablePath -ieq $desktop })
+  if ($processes.Count -and [DateTime]::UtcNow -ge $deadline) {
+    $details = ($stopErrors | Select-Object -Unique) -join '; '
+    if (-not $details) { $details = 'Windows did not report an error when stopping them.' }
+    Write-Warning "Could not verify that OpenCode Desktop processes stopped: $($processes.ProcessId -join ', '). $details Continuing with the restart."
+    $desktopMayBeRunning = $true
+    break
+  }
 }
 
 & $cli service restart
 if ($LASTEXITCODE -ne 0) { throw 'OpenCode background service restart failed. Desktop was not started.' }
 Start-Process -FilePath $desktop
-Write-Host 'OpenCode Desktop was started with the refreshed environment.'
+if ($desktopMayBeRunning) {
+  Write-Warning 'Desktop launch was requested, but an existing process may prevent a fresh start with the refreshed environment.'
+} else {
+  Write-Host 'OpenCode Desktop was started with the refreshed environment.'
+}
