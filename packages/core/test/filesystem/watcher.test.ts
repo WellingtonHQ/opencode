@@ -1,6 +1,7 @@
 import { $ } from "bun"
 import { describe, expect } from "bun:test"
 import fs from "fs/promises"
+import os from "os"
 import path from "path"
 import { Deferred, Duration, Effect, Fiber, Layer, Logger, Option, Schedule, Stream } from "effect"
 import { Config } from "@opencode/core/config"
@@ -323,7 +324,95 @@ function withTmp<A, E, R>(
 }
 
 describe("LocationWatcher subscriptions", () => {
-  it.live("watches only exact Git branch metadata", () => {
+  it.live("publishes non-git workspace events and applies ignore updates", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const publishers: Array<(update: Watcher.Update) => void> = []
+      const inputs: Watcher.WatchInput[] = []
+      const native = Layer.succeed(
+        Watcher.Native,
+        Watcher.Native.of({
+          subscribe: (input) =>
+            Effect.sync(() => {
+              publishers.push(input.publish)
+              return { unsubscribe: () => Promise.resolve() }
+            }),
+        }),
+      )
+      const watcher = Layer.effect(
+        Watcher.Service,
+        Effect.gen(function* () {
+          const service = yield* Watcher.Service
+          return Watcher.Service.of({
+            subscribe: (input, onReady) => {
+              inputs.push(input)
+              return service.subscribe(
+                input,
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(onReady ?? Effect.void)),
+              )
+            },
+          })
+        }),
+      ).pipe(Layer.provide(Watcher.layer().pipe(Layer.provide(native))))
+      yield* withTmp(
+        (directory) =>
+          Effect.gen(function* () {
+            const policy = yield* LocationWatcherPolicy.Service
+            yield* Deferred.await(started)
+            const file = path.join(directory, "nested", "file.txt")
+            for (const [type, event] of [
+              ["create", "add"],
+              ["update", "change"],
+              ["delete", "unlink"],
+            ] as const) {
+              expect(
+                yield* nextUpdate(
+                  (entry) => entry.file === file,
+                  Effect.sync(() => publishers.at(-1)?.({ path: file, type })),
+                ),
+              ).toEqual({ file, event })
+            }
+            const registration = yield* policy.transform((editor) => editor.add(["generated"]))
+            expect(inputs).toHaveLength(2)
+            expect(inputs[1]).toMatchObject({
+              type: "directory",
+              ignore: expect.arrayContaining(["generated", ".git", "node_modules"]),
+            })
+            yield* policy.reload()
+            expect(inputs).toHaveLength(2)
+            yield* registration.dispose
+            expect(inputs).toHaveLength(3)
+          }),
+        { watcher },
+      )
+    }),
+  )
+
+  it.live("does not recursively subscribe to home or filesystem root", () =>
+    Effect.gen(function* () {
+      const inputs: Watcher.WatchInput[] = []
+      const watcher = Layer.succeed(
+        Watcher.Service,
+        Watcher.Service.of({
+          subscribe: (input) => Effect.sync(() => inputs.push(input)).pipe(Effect.as(Stream.never)),
+        }),
+      )
+      for (const directory of [
+        os.homedir(),
+        ...(process.platform === "win32" ? [os.homedir().toUpperCase(), os.homedir().toLowerCase()] : []),
+        path.parse(process.cwd()).root,
+      ]) {
+        yield* Effect.gen(function* () {
+          yield* LocationWatcher.Service
+          const policy = yield* LocationWatcherPolicy.Service
+          yield* policy.reload()
+        }).pipe(provide(directory, undefined, watcher))
+      }
+      expect(inputs).toEqual([])
+    }),
+  )
+
+  it.live("watches workspace and exact Git branch metadata", () => {
     const subscriptions: Watcher.WatchInput[] = []
     const watcher = Layer.succeed(
       Watcher.Service,
@@ -336,17 +425,18 @@ describe("LocationWatcher subscriptions", () => {
         Effect.gen(function* () {
           yield* LocationWatcher.Service
           yield* Effect.sync(() => subscriptions.length).pipe(
-            Effect.filterOrFail((count) => count > 0),
+            Effect.filterOrFail((count) => count === 2),
             Effect.retry(Schedule.spaced("10 millis")),
           )
-          yield* Effect.sleep("10 millis")
-          expect(subscriptions).toEqual([{ path: path.join(directory, ".git", "HEAD"), type: "file" }])
+          expect(subscriptions).toHaveLength(2)
+          expect(subscriptions[0]).toMatchObject({ path: directory, type: "directory" })
+          expect(subscriptions[1]).toEqual({ path: path.join(directory, ".git", "HEAD"), type: "file" })
         }),
       { vcs: "git", watcher },
     )
   })
 
-  it.live("watches only exact Hg branch metadata", () => {
+  it.live("watches workspace and exact Hg branch metadata", () => {
     const subscriptions: Watcher.WatchInput[] = []
     const watcher = Layer.succeed(
       Watcher.Service,
@@ -358,12 +448,13 @@ describe("LocationWatcher subscriptions", () => {
       (directory) =>
         Effect.gen(function* () {
           yield* LocationWatcher.Service
-          yield* Effect.sync(() => subscriptions.length).pipe(
-            Effect.filterOrFail((count) => count > 0),
+          yield* Effect.sync(() => subscriptions.filter((input) => input.type === "file").length).pipe(
+            Effect.filterOrFail((count) => count === 1),
             Effect.retry(Schedule.spaced("10 millis")),
           )
-          yield* Effect.sleep("10 millis")
-          expect(subscriptions).toEqual([{ path: path.join(directory, ".hg", "branch"), type: "file" }])
+          expect(subscriptions.filter((input) => input.type === "file")).toEqual([
+            { path: path.join(directory, ".hg", "branch"), type: "file" },
+          ])
         }),
       { vcs: "hg", watcher },
     )
@@ -405,17 +496,17 @@ describe("LocationWatcher subscriptions", () => {
             const policy = yield* LocationWatcherPolicy.Service
             const bus = yield* Bus.Service
             yield* Effect.sync(() => subscriptions.length).pipe(
-              Effect.filterOrFail((count) => count === 1),
+              Effect.filterOrFail((count) => count === 2),
               Effect.retry(Schedule.spaced("10 millis")),
             )
-            expect(counts.active).toBe(1)
+            expect(counts.active).toBe(2)
 
             entries.current = [new Document({ type: "document", info: new Info({ watcher: { ignore: [".git"] } }) })]
             yield* ConfigObservers.locationWatcher.effect(
               host({ event: { subscribe: () => bus.subscribe(Event.Updated) } }),
             )
             yield* Effect.sync(() => counts.active).pipe(
-              Effect.filterOrFail((count) => count === 0),
+              Effect.filterOrFail((count) => count === 1),
               Effect.retry(Schedule.spaced("10 millis")),
             )
             expect(counts.released).toBe(1)
@@ -423,18 +514,18 @@ describe("LocationWatcher subscriptions", () => {
             entries.current = []
             yield* bus.publish(Event.Updated, {})
             yield* Effect.sync(() => subscriptions.length).pipe(
-              Effect.filterOrFail((count) => count === 2),
+              Effect.filterOrFail((count) => count === 3),
               Effect.retry(Schedule.spaced("10 millis")),
             )
-            expect(counts.active).toBe(1)
+            expect(counts.active).toBe(2)
 
             yield* policy.reload()
-            expect(subscriptions).toHaveLength(2)
+            expect(subscriptions).toHaveLength(3)
           }),
         { vcs: "git", watcher, config },
       )
       expect(counts.active).toBe(0)
-      expect(counts.released).toBe(2)
+      expect(counts.released).toBe(3)
     })
   })
 
@@ -457,12 +548,14 @@ describe("LocationWatcher subscriptions", () => {
             expect(policy.current()).toEqual([".hg"])
             yield* Deferred.succeed(release, undefined)
             const registration = yield* Fiber.join(update)
-            expect(subscriptions).toEqual([])
+            expect(subscriptions.filter((input) => input.type === "file")).toEqual([])
 
             yield* registration.dispose
             yield* Deferred.await(subscribed)
             yield* policy.reload()
-            expect(subscriptions).toEqual([{ path: path.join(directory, ".hg", "branch"), type: "file" }])
+            expect(subscriptions.filter((input) => input.type === "file")).toEqual([
+              { path: path.join(directory, ".hg", "branch"), type: "file" },
+            ])
             expect(released).toBe(0)
           }),
         {
@@ -492,7 +585,7 @@ describe("LocationWatcher subscriptions", () => {
           ),
         },
       )
-      expect(released).toBe(1)
+      expect(released).toBe(2)
     }),
   )
 
@@ -519,7 +612,7 @@ describe("LocationWatcher subscriptions", () => {
         Effect.gen(function* () {
           yield* LocationWatcher.Service
           yield* Effect.sleep("50 millis")
-          expect(subscriptions).toEqual([])
+          expect(subscriptions.filter((input) => input.type === "file")).toEqual([])
         }),
       { vcs: "git", watcher, plugins: PluginSupervisor.node.replace(plugins) },
     )
@@ -588,6 +681,118 @@ function ready(file: string, eventFile = file) {
 }
 
 describeNative("LocationWatcher", () => {
+  it.live("ignores nested VCS and dependency files while publishing normal files", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const nativeWatcher = AppNodeBuilder.build(Watcher.node)
+      const watcher = Layer.effect(
+        Watcher.Service,
+        Effect.gen(function* () {
+          const service = yield* Watcher.Service
+          return Watcher.Service.of({
+            subscribe: (input, onReady) =>
+              service.subscribe(
+                input,
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(onReady ?? Effect.void)),
+              ),
+          })
+        }),
+      ).pipe(Layer.provide(nativeWatcher))
+      yield* withTmp(
+        (directory) =>
+          Effect.gen(function* () {
+            const afs = yield* FSUtil.Service
+            const bus = yield* Bus.Service
+            const normal = path.join(directory, "nested", "normal.txt")
+            const ignored = [
+              path.join(directory, "nested", ".git", "objects", "test"),
+              path.join(directory, "nested", "node_modules", "package", "test.js"),
+            ]
+            yield* Deferred.await(started)
+            yield* Effect.forEach(ignored, (file) => afs.ensureDir(path.dirname(file)), { discard: true })
+            const controlReady = yield* Deferred.make<void>()
+            const controlSeen = yield* Deferred.make<void>()
+            const controlFiles = new Set<string>()
+            const service = yield* Watcher.Service
+            const control = yield* service.subscribe(
+              { path: directory, type: "directory" },
+              Deferred.succeed(controlReady, undefined).pipe(Effect.asVoid),
+            )
+            yield* control.pipe(
+              Stream.runForEach((event) =>
+                Effect.gen(function* () {
+                  if (!ignored.includes(event.path)) return
+                  controlFiles.add(event.path)
+                  if (controlFiles.size === ignored.length) yield* Deferred.succeed(controlSeen, undefined)
+                }),
+              ),
+              Effect.forkScoped({ startImmediately: true }),
+            )
+            yield* Deferred.await(controlReady)
+            const events: WatcherEvent[] = []
+            const seen = yield* Deferred.make<void>()
+            yield* bus.subscribe(FileSystem.Event.Changed).pipe(
+              Stream.runForEach((event) =>
+                Effect.sync(() => events.push(event.data)).pipe(
+                  Effect.andThen(event.data.file === normal ? Deferred.succeed(seen, undefined) : Effect.void),
+                  Effect.asVoid,
+                ),
+              ),
+              Effect.forkScoped({ startImmediately: true }),
+            )
+            yield* Effect.forEach(ignored, (file) => afs.writeFileString(file, "ignored"), { discard: true })
+            yield* afs.writeFileString(normal, "normal")
+            yield* Deferred.await(seen).pipe(Effect.timeout("5 seconds"))
+            yield* Deferred.await(controlSeen).pipe(Effect.timeout("5 seconds"))
+            // Native callbacks can arrive after the normal file event; give them a bounded window to surface.
+            yield* Effect.sleep("250 millis")
+            expect(events.some((event) => event.file === normal && event.event === "add")).toBe(true)
+            expect(events.filter((event) => ignored.includes(event.file))).toEqual([])
+          }),
+        { watcher },
+      ).pipe(Effect.provide(nativeWatcher))
+    }),
+  )
+
+  it.live("publishes nested file changes in a non-git workspace", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const watcher = Layer.effect(
+        Watcher.Service,
+        Effect.gen(function* () {
+          const service = yield* Watcher.Service
+          return Watcher.Service.of({
+            subscribe: (input, onReady) =>
+              service.subscribe(
+                input,
+                Deferred.succeed(started, undefined).pipe(Effect.andThen(onReady ?? Effect.void)),
+              ),
+          })
+        }),
+      ).pipe(Layer.provide(AppNodeBuilder.build(Watcher.node)))
+      yield* withTmp(
+        (directory) =>
+          Effect.gen(function* () {
+            const fs = yield* FSUtil.Service
+            const folder = path.join(directory, "nested")
+            yield* fs.ensureDir(folder)
+            yield* Deferred.await(started)
+            const file = path.join(folder, "file.txt")
+            expect(
+              yield* nextUpdate(
+                (event) => event.file === file && event.event === "add",
+                fs.writeFileString(file, "hello"),
+              ),
+            ).toEqual({ file, event: "add" })
+            expect(
+              yield* nextUpdate((event) => event.file === file && event.event === "unlink", fs.remove(file)),
+            ).toEqual({ file, event: "unlink" })
+          }),
+        { watcher },
+      )
+    }),
+  )
+
   it.live("limits file watches to the exact target", () =>
     withTmp((directory) =>
       Effect.gen(function* () {
@@ -695,7 +900,9 @@ describeNative("LocationWatcher", () => {
             subscribe: (input, onReady) =>
               service.subscribe(
                 input,
-                Deferred.succeed(started, input.path).pipe(Effect.andThen(onReady ?? Effect.void)),
+                (input.type === "file" ? Deferred.succeed(started, input.path) : Effect.void).pipe(
+                  Effect.andThen(onReady ?? Effect.void),
+                ),
               ),
           })
         }),

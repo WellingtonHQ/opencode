@@ -357,7 +357,13 @@ export const { use: useFile, provider: FileProvider, context: FileContext } = cr
     }
 
     createEffect(() => {
-      const stop = serverSDK.event.on("server.connected", () => attachment.files.opened().forEach(watch))
+      const stop = serverSDK.event.on("server.connected", () => {
+        attachment.files.opened().forEach((file) => {
+          watch(file)
+          void load(file, { force: true, silent: true })
+        })
+        void tree.refreshLoaded()
+      })
 
       onCleanup(stop)
     })

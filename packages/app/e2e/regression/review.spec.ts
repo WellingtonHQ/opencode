@@ -265,6 +265,55 @@ test("opens file picker launchers when randomUUID is unavailable on insecure HTT
   await expect(tab).toHaveCount(2)
 })
 
+test("reconnecting refreshes open files and loaded directories", async ({ page }) => {
+  const directory = "C:/OpenCode/ReconnectFiles"
+  let content = "before reconnect"
+  let added = false
+  await openSession(page, {
+    name: "ReconnectFiles",
+    fileList: (path) =>
+      path ? [] : [fileNode(directory, "notes.txt"), ...(added ? [fileNode(directory, "new.txt")] : [])],
+    fileContent: () => content,
+    seed: { panes: { ses_reconnectfiles: { review: true } } },
+  })
+
+  const panel = page.locator("#review-panel")
+  await openFileLauncher(panel)
+  await panel.getByRole("treeitem", { name: "notes.txt" }).click()
+  await expect(panel.getByText("before reconnect", { exact: true })).toBeVisible()
+  content = "after reconnect"
+  added = true
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(panel.getByText("after reconnect", { exact: true })).toBeVisible()
+  await browseFiles(page)
+  await expect(panel.getByRole("treeitem", { name: "new.txt" })).toBeVisible()
+})
+
+test("reopening a file reads changes made while its tab was closed", async ({ page }) => {
+  const directory = "C:/OpenCode/ReopenFile"
+  let content = "before change"
+  await openSession(page, {
+    name: "ReopenFile",
+    fileList: (path) => (path ? [] : [fileNode(directory, "notes.txt")]),
+    fileContent: () => content,
+    seed: { panes: { ses_reopenfile: { review: true } } },
+  })
+
+  const panel = page.locator("#review-panel")
+  await openFileLauncher(panel)
+  await panel.getByRole("treeitem", { name: "notes.txt" }).click()
+  await expect(panel.getByText("before change", { exact: true })).toBeVisible()
+  const tab = panel.getByRole("tab", { name: "notes.txt", exact: true })
+  await tab.hover()
+  await tab.locator("..").getByRole("button", { name: "Close tab" }).click()
+  await expect(tab).toHaveCount(0)
+
+  content = "after change"
+  await browseFiles(page)
+  await panel.getByRole("treeitem", { name: "notes.txt" }).click()
+  await expect(panel.getByText("after change", { exact: true })).toBeVisible()
+})
+
 test("open file tab browses, searches, and tracks missing files", async ({ page }) => {
   const searches: { query: string; dirs?: string; limit?: number; directory: string }[] = []
   const directory = "C:/OpenCode/ReviewOpenFile"

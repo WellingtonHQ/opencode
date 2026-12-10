@@ -137,6 +137,25 @@ export function createFileTreeStore(options: TreeStoreOptions) {
     node: (path: string) => selectTreeNode(tree.current, path),
     // Includes directories still loading, so a change during their first listing queues a reload.
     isLoaded: (path: string) => canRefreshDirectory(tree.current, options.normalizeDir(path)),
+    refreshLoaded: async () => {
+      const current = unwrap(tree.current)
+
+      if (current.status !== "active") return
+
+      // Refresh parents first: a parent listing can remove a child that disappeared while disconnected.
+      const epoch = current.epoch
+      const dirs = Object.keys(current.dirs).filter((dir) => canRefreshDirectory(current, dir))
+
+      dirs.sort((a, b) => a.length - b.length)
+
+      for (const dir of dirs) {
+        const latest = unwrap(tree.current)
+
+        if (latest.status !== "active" || latest.epoch !== epoch) return
+
+        if (canRefreshDirectory(latest, dir)) await listDir(dir, { force: true })
+      }
+    },
     reset: () => dispatch({ type: "reset" }),
   }
 }

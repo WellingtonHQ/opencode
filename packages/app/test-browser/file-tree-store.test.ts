@@ -34,6 +34,43 @@ afterEach(() => {
 })
 
 describe("file tree store", () => {
+  test("refreshing loaded directories picks up changes in expanded children", async () => {
+    const tree = setup()
+    const root = tree.store.listDir("")
+    tree.calls[0]!.resolve([{ ...file("src/"), type: "directory" }])
+    await root
+    const child = tree.store.listDir("src")
+    tree.calls[1]!.resolve([file("src/old.ts")])
+    await child
+
+    const refresh = tree.store.refreshLoaded()
+    tree.calls[2]!.resolve([{ ...file("src/"), type: "directory" }])
+    await flush()
+    expect(tree.calls.map((call) => call.dir)).toEqual(["", "src", "", "src"])
+    tree.calls[3]!.resolve([file("src/new.ts")])
+    await refresh
+    expect(paths(tree.store.children("src"))).toEqual(["src/new.ts"])
+    tree.dispose()
+  })
+
+  test("refreshing loaded directories skips a child removed by its parent", async () => {
+    const tree = setup()
+    const root = tree.store.listDir("")
+    tree.calls[0]!.resolve([{ ...file("src/"), type: "directory" }])
+    await root
+    const child = tree.store.listDir("src")
+    tree.calls[1]!.resolve([file("src/old.ts")])
+    await child
+
+    const refresh = tree.store.refreshLoaded()
+    expect(tree.calls.map((call) => call.dir)).toEqual(["", "src", ""])
+    tree.calls[2]!.resolve([])
+    await refresh
+    expect(tree.calls.map((call) => call.dir)).toEqual(["", "src", ""])
+    expect(paths(tree.store.children(""))).toEqual([])
+    tree.dispose()
+  })
+
   test("a forced reload during a listing resolves after a fresh listing", async () => {
     const tree = setup()
     void tree.store.listDir("src")
