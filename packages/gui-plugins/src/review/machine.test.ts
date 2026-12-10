@@ -3,6 +3,7 @@ import type { FileDiffInfo } from "@opencode/client/promise"
 import {
   INITIAL_REVIEW_DIFF_STATE,
   reviewDiffReady,
+  reviewDiffStalled,
   reviewDiffView,
   transitionReviewDiff,
   type ReviewDiffContext,
@@ -291,6 +292,55 @@ describe("background refreshes", () => {
       { type: "abort" },
       { type: "fetch", target: git, attempt: 3 },
     ])
+  })
+})
+
+describe("a parked loading display", () => {
+  test("times out into a failure instead of loading forever", () => {
+    const parked = play(INITIAL_REVIEW_DIFF_STATE, ready(branch, { demanded: false })).state
+
+    expect(reviewDiffStalled(parked)).toBe(true)
+    expect(reviewDiffView(parked)).toEqual({ status: "loading" })
+
+    const failed = transitionReviewDiff(parked, { type: "stall.timed-out" })
+
+    expect(failed.state).not.toBe(parked)
+    expect(failed.effects).toEqual([])
+    expect(reviewDiffView(failed.state)).toEqual({ status: "error", failure: { type: "timeout" } })
+  })
+
+  test("a retry after the stall timeout loads the changes", () => {
+    const parked = play(INITIAL_REVIEW_DIFF_STATE, ready(branch, { demanded: false })).state
+    const failed = transitionReviewDiff(parked, { type: "stall.timed-out" }).state
+
+    const retried = play(failed, { type: "retry" }, {
+      type: "fetch.succeeded",
+      attempt: 1,
+      rows: { rows: beta, version: 20 },
+    })
+
+    expect(retried.effects).toEqual([{ type: "fetch", target: branch, attempt: 1 }])
+    expect(reviewDiffView(retried.state)).toEqual({ status: "ready", rows: beta, version: 20 })
+  })
+
+  test("a late stall timeout after the state moved does nothing", () => {
+    const parked = play(INITIAL_REVIEW_DIFF_STATE, ready(branch, { demanded: false })).state
+    const loading = play(parked, ready(branch)).state
+
+    expect(transitionReviewDiff(loading, { type: "stall.timed-out" }).state).toBe(loading)
+  })
+
+  test("a stall timeout outside the parked state does nothing", () => {
+    const offline = play(INITIAL_REVIEW_DIFF_STATE, ready(git, { connected: false })).state
+    const loading = play(INITIAL_REVIEW_DIFF_STATE, ready(git)).state
+    const shown = loaded()
+
+    expect(transitionReviewDiff(INITIAL_REVIEW_DIFF_STATE, { type: "stall.timed-out" }).state).toBe(
+      INITIAL_REVIEW_DIFF_STATE,
+    )
+    expect(transitionReviewDiff(offline, { type: "stall.timed-out" }).state).toBe(offline)
+    expect(transitionReviewDiff(loading, { type: "stall.timed-out" }).state).toBe(loading)
+    expect(transitionReviewDiff(shown, { type: "stall.timed-out" }).state).toBe(shown)
   })
 })
 

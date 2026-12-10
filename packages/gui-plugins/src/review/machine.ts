@@ -1,6 +1,6 @@
 import type { FileDiffInfo } from "@opencode/client/promise"
 
-/** How long a diff request may run before the review shows it failed, so a wedged server never loads forever. */
+/** How long a diff request, or a parked loading display, may run before the review shows it failed, so a wedged review never loads forever. */
 export const REVIEW_DIFF_TIMEOUT_MS = 30_000
 
 /** What one diff request reads: a directory's changes against the working tree or branch, or a session's last turn. */
@@ -68,6 +68,8 @@ export type ReviewDiffEvent =
   /** Files changed in the directory (`vcs`), or the session finished a turn (`turn`). */
   | { readonly type: "refresh"; readonly source: ReviewDiffTarget["kind"] }
   | { readonly type: "retry" }
+  /** The parked loading display has outlived its deadline. */
+  | { readonly type: "stall.timed-out" }
   | { readonly type: "fetch.succeeded"; readonly attempt: number; readonly rows: ReviewDiffRows }
   | { readonly type: "fetch.failed"; readonly attempt: number; readonly message: string }
   | { readonly type: "fetch.timed-out"; readonly attempt: number }
@@ -107,6 +109,12 @@ export function transitionReviewDiff(state: ReviewDiffState, event: ReviewDiffEv
   if (event.type === "disposed") return leave(state, { status: "disposed", attempt: state.attempt })
 
   if (event.type === "context.changed") return contextChanged(state, event.context)
+
+  // The parked loading display runs no request, so its deadline is not a fetch timer.
+  if (event.type === "stall.timed-out")
+    return state.status === "idle" && state.connected
+      ? changed({ ...state, status: "error", failure: { type: "timeout" } })
+      : unchanged(state)
 
   if (!linked(state)) return unchanged(state)
 
@@ -177,6 +185,11 @@ export function reviewDiffView(state: ReviewDiffState): ReviewDiffView {
 /** Whether the review knows what to show: diffs, or that the project has no repository. */
 export function reviewDiffReady(state: ReviewDiffState) {
   return state.status === "ready" || state.status === "refreshing" || state.status === "no-vcs"
+}
+
+/** Whether the view shows loading with no request running: the state the stall deadline guards. */
+export function reviewDiffStalled(state: ReviewDiffState) {
+  return state.status === "idle" && state.connected
 }
 
 export function sameReviewDiffTarget(a: ReviewDiffTarget, b: ReviewDiffTarget) {

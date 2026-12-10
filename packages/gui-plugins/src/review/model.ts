@@ -67,6 +67,7 @@ import {
   INITIAL_REVIEW_DIFF_STATE,
   REVIEW_DIFF_TIMEOUT_MS,
   reviewDiffReady,
+  reviewDiffStalled,
   reviewDiffView,
   sameReviewDiffTarget,
   transitionReviewDiff,
@@ -264,11 +265,30 @@ export function createReviewModel(input: {
   }) => {
     const [state, setState] = createSignal<ReviewDiffState>(INITIAL_REVIEW_DIFF_STATE)
     const request: DiffRequest = {}
+    let stallTimer: ReturnType<typeof setTimeout> | undefined
+
+    // The parked loading display runs no request, so its own deadline shows it failed.
+    const settleStall = (next: ReviewDiffState) => {
+      if (reviewDiffStalled(next)) {
+        if (stallTimer === undefined)
+          stallTimer = setTimeout(() => {
+            stallTimer = undefined
+            dispatch({ type: "stall.timed-out" })
+          }, REVIEW_DIFF_TIMEOUT_MS)
+
+        return
+      }
+
+      if (stallTimer === undefined) return
+      clearTimeout(stallTimer)
+      stallTimer = undefined
+    }
 
     const dispatch = (event: ReviewDiffEvent) => {
       const next = transitionReviewDiff(untrack(state), event)
 
       setState(next.state)
+      settleStall(next.state)
       next.effects.forEach(run)
     }
 
@@ -312,7 +332,10 @@ export function createReviewModel(input: {
             : context,
       })
 
-    onCleanup(() => dispatch({ type: "disposed" }))
+    onCleanup(() => {
+      if (stallTimer !== undefined) clearTimeout(stallTimer)
+      dispatch({ type: "disposed" })
+    })
 
     // A connection or demand change alone keeps the view, so the diffs it shows are not computed again.
     return {
