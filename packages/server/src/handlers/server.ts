@@ -4,18 +4,24 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder } from "effect/http-api"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { Database } from "@opencode/core/database/database"
-import { UnauthorizedError } from "@opencode/protocol/errors"
+import { ForbiddenError, UnauthorizedError } from "@opencode/protocol/errors"
 import { Api } from "../api"
 import { ServerAuth } from "../auth"
 import { ServerInfo } from "../server-info"
 import { ServerPairing } from "../pairing"
 import { ServerSession } from "../auth/session"
+import { RemoteAccess } from "../remote-access"
 
 export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handlers) =>
   Effect.gen(function* () {
     const pairing = yield* ServerPairing.Service
     const auth = yield* ServerAuth.Config
     const database = yield* Database.Service
+    const denied = yield* RemoteAccess.make
+    const allowed = Effect.gen(function* () {
+      const message = yield* denied
+      if (message !== undefined) return yield* new ForbiddenError({ message })
+    })
 
     return handlers
       .handle("server.info", () =>
@@ -31,10 +37,11 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
           }
         }),
       )
-      .handle("server.pair", () => pairing.issue())
+      .handle("server.pair", () => allowed.pipe(Effect.andThen(pairing.issue())))
       .handle(
         "server.connect",
         Effect.fnUntraced(function* (ctx) {
+          yield* allowed
           const request = yield* HttpServerRequest.HttpServerRequest
           // Browser navigations ask for HTML; everything else is an API client that wants the token.
           const browser = request.headers.accept?.includes("text/html") === true
@@ -55,7 +62,7 @@ export const ServerHandler = HttpApiBuilder.group(Api, "server.server", (handler
               path: "/",
               httpOnly: true,
               sameSite: "lax",
-              maxAge: Duration.seconds(ServerAuth.SESSION_TTL_SECONDS),
+              maxAge: Duration.seconds(ServerAuth.SESSION_COOKIE_SECONDS),
             }),
           )
         }),

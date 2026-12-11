@@ -51,12 +51,15 @@ function trimFilter(dir: string, config: Configuration) {
 test.each(channels)("channel identity for $channel", ({ channel, appId, feed }) => {
   const config = load(channel)
   expect(config.appId).toBe(appId)
+  // The dev channel never publishes to the update service; every other channel updates from its own feed,
+  // one byte range per request.
   if (channel === "dev") expect(config.publish).toBe(false)
   else
     expect(config.publish).toEqual({
       provider: "generic",
       url: `https://opencode.ai/update/api/${feed}/desktop/opencode/`,
       channel: "latest",
+      useMultipleRangeRequest: false,
     })
   expect(config.extraMetadata?.desktopName).toBe(`${appId}.desktop`)
   // The executable must never end in `.desktop`: libappimage resolves the

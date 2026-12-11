@@ -12,11 +12,11 @@ import { hasPtyConnectTicketURL } from "@opencode/protocol/groups/pty"
 import { hasPersistentPtyConnectTicketURL } from "@opencode/protocol/groups/persistent-pty"
 import { hasBrowserTunnelUpgrade } from "@opencode/protocol/groups/experimental/browser-tunnel"
 import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
-import { isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
+import { hasMachineFileTicketURL, isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
 import { Global } from "@opencode/util/global"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
-import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
 import { ServerAuth } from "./auth"
@@ -24,7 +24,8 @@ import { ServerRateLimit } from "./auth/rate-limit"
 import { isAllowedCorsOrigin } from "./cors"
 import { authorizedRequest, isPublicAuthPath, isPublicUIPath, unauthorizedResponse } from "./middleware/authorization"
 import { machinesEnabled } from "./handlers/machine"
-import { withoutParentSpan } from "./request-tracing"
+import { REDACTED_URL_PARAMS, withoutParentSpan } from "./request-tracing"
+import { RemoteAccess } from "./remote-access"
 import { RequestSite } from "./request-site"
 import { createRoutes } from "./routes"
 import { ServerInfo } from "./server-info"
@@ -97,7 +98,11 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       ),
       errorResponseLogger,
     )
-    .pipe(Effect.provide(NodeHttpServer.layerHttpServices), withoutParentSpan)
+    .pipe(
+      Effect.provide(NodeHttpServer.layerHttpServices),
+      Effect.provideService(UrlParams.CurrentRedactedNames, REDACTED_URL_PARAMS),
+      withoutParentSpan,
+    )
   if (lifecycle)
     yield* lifecycle.onListen(bound.http.address, shutdown.open.pipe(Effect.asVoid)).pipe(
       Effect.flatMap((cleanup) =>
@@ -178,6 +183,8 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
     return {
       address: bound.http.address,
       shutdown: shutdown.await,
+      /** Why managed policy turns off remote access, if it does. */
+      remoteAccessDenied: yield* RemoteAccess.make.pipe(Effect.provide(context)),
       updateAvailable: (version: string) =>
         bus.publish(InstallationEvent.UpdateAvailable, { version }).pipe(Effect.asVoid),
       updated: (version: string) => bus.publish(InstallationEvent.Updated, { version }).pipe(Effect.asVoid),
@@ -246,24 +253,29 @@ function dispatch(
 ): App {
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
-    const url = new URL(request.url, "http://localhost")
+    const url = rawRequestURL(request.url)
     const state = yield* status.current
     const app = yield* Ref.get(application)
     const machines = yield* Ref.get(machinesFlag)
     const ready = state.type === "ready" && Option.isSome(app)
     if (ready) return yield* app.value
-    if (isPublicAuthPath(request.method, url.pathname)) return unavailable(state)
+    if (url !== undefined && isPublicAuthPath(request.method, url.pathname)) return unavailable(state)
     const result = yield* authorizedRequest(request, auth, rateLimit)
-    if (request.method === "GET" && url.pathname === "/api/info") {
+    if (request.method === "GET" && url?.pathname === "/api/info") {
       if (!result.authorized) return unauthorizedResponse(request, result.retryAfter)
       return yield* infoResponse(status, version, urls, tmp)
     }
+    const ticket =
+      url !== undefined &&
+      ((request.method === "GET" &&
+        (hasPtyConnectTicketURL(url) ||
+          hasPersistentPtyConnectTicketURL(url) ||
+          hasMcpClientTicketURL(url))) ||
+        ((request.method === "GET" || request.method === "HEAD") && hasMachineFileTicketURL(url)))
     if (
-      !isPairingConnectURL(url) &&
+      !(url !== undefined && isPairingConnectURL(url)) &&
       (!ready ||
-        (!hasPtyConnectTicketURL(url) &&
-          !hasPersistentPtyConnectTicketURL(url) &&
-          !hasMcpClientTicketURL(url) &&
+        (!ticket &&
           !hasBrowserTunnelUpgrade(request) &&
           // With machines off the link's path is an unknown route, and gets this 401 like one.
           !(isMachineLinkUpgrade(request) && (yield* machines)))) &&
@@ -273,6 +285,17 @@ function dispatch(
     if (ready) return yield* app.value
     return unavailable(state)
   })
+}
+
+// Pre-router URL parsing must not normalize `..` or `//host`, nor allow `;` / `#` in the path portion before `?`,
+// where FindMyWay splits query parameters differently from WHATWG URL.
+function rawRequestURL(raw: string) {
+  if (!raw.startsWith("/") || raw.startsWith("//")) return undefined
+  const query = raw.indexOf("?")
+  const pathname = query === -1 ? raw : raw.slice(0, query)
+  if (/[;#\\]/.test(pathname) || pathname.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment)))
+    return undefined
+  return URL.parse(raw, "http://localhost") ?? undefined
 }
 
 const infoResponse = Effect.fnUntraced(function* (

@@ -2,6 +2,7 @@ import path from "node:path"
 import fs from "node:fs/promises"
 import { describe, expect } from "bun:test"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
+import { isRecord } from "@opencode/util/record"
 import { McpResilience } from "@opencode/core/mcp/resilience"
 import { Deferred, Effect, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
@@ -280,6 +281,9 @@ describe("MCP reconnect", () => {
         servers: { fixture: remote(server.url, { pool: true }) },
       })
       yield* place.settled("fixture")
+      // The prompt list a connect starts in the background would otherwise race the call into the expired session:
+      // its reconnect can cut the call off, which then fails rather than being sent again.
+      yield* until("the prompts listing", place.mcp.prompts(), (prompts) => prompts.length > 0)
 
       yield* server.restart()
       expect((yield* echo(place)).isError).toBe(false)
@@ -358,38 +362,60 @@ describe("MCP reconnect", () => {
     }),
   )
 
-  it.effect("retries an in-flight call aborted when a concurrent call triggers session-expiry reconnect", () =>
+  it.effect("fails a tool call a reconnect cut off instead of sending it again", () =>
     Effect.gen(function* () {
       const server = yield* serve({ era: "legacy" })
+      // Direct, so the only session is this connection's and not a discarded pooled attempt's.
       const place = yield* (yield* world).open({
-        servers: { fixture: remote(server.url) },
+        servers: { fixture: remote(server.url, { pool: false }) },
       })
       yield* place.settled("fixture")
       const [expiredSession] = server.seen.sessions
-      expect(expiredSession).toBeDefined()
 
-      yield* server.restart()
-      const bothArrived = Promise.withResolvers<void>()
+      // A and a resource list are sent and held. Then B is refused as expired, and reconnecting cuts both off.
+      const sent = { a: Promise.withResolvers<void>(), list: Promise.withResolvers<void>() }
       const release = Promise.withResolvers<void>()
       yield* Effect.addFinalizer(() => Effect.sync(() => release.resolve()))
-      let arrived = 0
-      server.intercept(async (request, body) => {
-        if (body?.method !== "tools/call" || request.headers.get("mcp-session-id") !== expiredSession) return undefined
-        if (++arrived === 1) {
-          await bothArrived.promise
-          return undefined
-        }
-        bothArrived.resolve()
-        await new Promise<void>((resolve) => {
-          if (request.signal.aborted) return resolve()
-          request.signal.addEventListener("abort", () => resolve(), { once: true })
-          void release.promise.then(resolve)
+      const held = (request: Request) =>
+        new Promise<Response>((resolve) => {
+          const done = () => resolve(new Response(null, { status: 404 }))
+          if (request.signal.aborted) return done()
+          request.signal.addEventListener("abort", done, { once: true })
+          void release.promise.then(done)
         })
+      const runs = { a: 0 }
+      server.intercept(async (request, body) => {
+        const text = isRecord(body?.params) && isRecord(body.params.arguments) ? body.params.arguments.text : undefined
+        if (body?.method === "tools/call" && text === "A") runs.a++
+        if (request.headers.get("mcp-session-id") !== expiredSession) return undefined
+        if (body?.method === "resources/list") {
+          sent.list.resolve()
+          return held(request)
+        }
+        if (body?.method !== "tools/call") return undefined
+        if (text === "A") {
+          sent.a.resolve()
+          return held(request)
+        }
+        await Promise.all([sent.a.promise, sent.list.promise])
         return new Response(null, { status: 404 })
       })
 
-      const results = yield* Effect.all([echo(place), echo(place)], { concurrency: "unbounded" })
-      expect(results.map((result) => result.isError)).toEqual([false, false])
+      const call = (text: string) => place.mcp.callTool({ server: "fixture", name: "echo", args: { text } })
+      const [a, b, catalog] = yield* Effect.all(
+        [Effect.result(call("A")), call("B"), place.mcp.resources({ server: "fixture" })],
+        { concurrency: "unbounded" },
+      )
+      expect(runs.a).toBe(1)
+      expect(a).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          message:
+            'MCP tool "echo" on server "fixture" was interrupted when the connection was replaced. It may already have run, and OpenCode did not repeat it. Check before calling it again.',
+        },
+      })
+      expect(b.isError).toBe(false)
+      expect(catalog.resources.length).toBeGreaterThan(0)
       expect(yield* place.status("fixture")).toEqual({ status: "connected" })
       expect(server.seen.initializations).toBe(2)
     }),

@@ -15,10 +15,12 @@ export const handler = Effect.fn("cli.web-ui.handler")(function* (options?: {
   return <E, R>(api: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
-      const url = new URL(request.url, "http://localhost")
+      const url = URL.parse(request.url, "http://localhost")
       // The server owns its API, pairing links, and browser sign-in/sign-out pages; everything else is the
       // bundled web shell, served before API authentication so a signed-out browser reaches the sign-in page.
       if (
+        !url ||
+        request.url.startsWith("//") ||
         url.pathname === "/api" ||
         url.pathname.startsWith("/api/") ||
         url.pathname.startsWith("/auth/") ||

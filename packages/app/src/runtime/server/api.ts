@@ -2,6 +2,7 @@ import { OpenCode, withMediaRefs, type MediaRequestOptions } from "@opencode/cli
 import type { ServerConnection } from "@/runtime/server/registry"
 import { decode64 } from "@/runtime/persistence/base64"
 import { bytesToBase64 } from "@opencode/util/base64"
+import { machineFileURL } from "@opencode/util/path"
 
 export function authTokenFromCredentials(input: { username?: string; password: string }) {
   return bytesToBase64(new TextEncoder().encode(`${input.username ?? "opencode"}:${input.password}`))
@@ -72,6 +73,7 @@ export function createApiForServer(input: { server: ServerConnection.HttpBase; f
 /**
  * The server's ranged read of one file, for media elements. They cannot send the Authorization header, and a credential
  * never goes in a DOM URL, so a server that needs a password has none: its media downloads through the API instead.
+ * A machine file has a ticketed URL for that (see `machineFileStreamUrl`).
  */
 export function fileStreamUrl(server: ServerConnection.HttpBase, input: { path: string; directory: string }) {
   if (server.password) return
@@ -84,6 +86,21 @@ export function fileStreamUrl(server: ServerConnection.HttpBase, input: { path: 
   url.searchParams.set("location[directory]", input.directory)
 
   return url.href
+}
+
+/**
+ * The ranged read of a file on a paired machine, for media elements; none with a password, as `fileStreamUrl`. A
+ * server with a password issues a URL carrying a ticket for that one path instead (`machine.file.ticket`).
+ */
+export function machineFileStreamUrl(server: ServerConnection.HttpBase, path: string) {
+  if (server.password) return
+
+  return machineFileURL(server.url, path)
+}
+
+/** A server-relative URL the server returned, such as a ticketed machine file read, under the server's base path. */
+export function serverRelativeUrl(server: ServerConnection.HttpBase, path: string) {
+  return new URL(path.replace(/^\/+/, ""), server.url.endsWith("/") ? server.url : `${server.url}/`).href
 }
 
 export type ServerApi = ReturnType<typeof createApiForServer>

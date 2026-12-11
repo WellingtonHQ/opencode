@@ -1,24 +1,8 @@
-export {
-  Auth,
-  Endpoint,
-  ProviderPackage,
-  ProviderShared,
-  RequestExecutor,
-  WebSocketTransport,
-  classifyProviderFailure,
-  emptyInputJsonSchema,
-  mergeTransport,
-} from "./route/index.js"
-export type {
-  AnyRoute,
-  ChannelCheckpoint,
-  ChannelObservation,
-  CompactionOperations,
-  HttpMiddleware,
-  StreamOptions,
-  WebSocketChannelExchange,
-  WebSocketChannelExecution,
-  WebSocketChannelExecutor,
-  WebSocketConnection,
-  WebSocketConnector,
-} from "./route/index.js"
+import { httpFailure } from "./route/executor.js"
+
+export { Api } from "./api.js"
+export { Auth } from "./route/auth.js"
+export { ProviderShared } from "./protocols/shared.js"
+
+/** HTTP failure classification for the AI SDK bridge. */
+export const RequestExecutor = { httpFailure }
