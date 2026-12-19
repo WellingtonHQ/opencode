@@ -25,6 +25,20 @@ export const makeAutomation = Effect.gen(function* () {
           "Session.NotFoundError": (error) => Effect.fail(missingSession(error)),
         }),
       ),
+    update: (id: Automation.ID, payload: UpdatePayload) =>
+      automations.update({ ...payload, id }).pipe(
+        Effect.provideService(Permission.Unattended, []),
+        Effect.map((data) => ({ data })),
+        Effect.catchTags({
+          "Automation.InvalidError": (error) =>
+            Effect.fail(new InvalidRequestError({ message: error.message, kind: "automation" })),
+          "Automation.NotFoundError": (error) => Effect.fail(missingAutomation(error)),
+          "Automation.DisabledError": () => Effect.fail(disabled()),
+          "Permission.BlockedError": (error) => Effect.fail(new ForbiddenError({ message: error.message })),
+          "Permission.CorrectedError": (error) => Effect.fail(new ForbiddenError({ message: error.feedback })),
+          "Session.NotFoundError": (error) => Effect.fail(missingSession(error)),
+        }),
+      ),
     list: (query: ListQuery) =>
       automations.list(query).pipe(
         Effect.map((data) => ({ data })),
@@ -38,21 +52,6 @@ export const makeAutomation = Effect.gen(function* () {
     get: (id: Automation.ID) => managed(automations.get(id).pipe(Effect.map((data) => ({ data })))),
     pause: (id: Automation.ID) => managed(automations.pause(id).pipe(Effect.map((data) => ({ data })))),
     resume: (id: Automation.ID) => managed(automations.resume(id).pipe(Effect.map((data) => ({ data })))),
-    update: (id: Automation.ID, payload: UpdatePayload) =>
-      // Stateless HTTP callers have no guaranteed UI listener to answer an interactive ask, so settle asks unattended.
-      automations.update(id, payload).pipe(
-        Effect.provideService(Permission.Unattended, []),
-        Effect.map((data) => ({ data })),
-        Effect.catchTags({
-          "Automation.InvalidError": (error) =>
-            Effect.fail(new InvalidRequestError({ message: error.message, kind: "automation" })),
-          "Automation.NotFoundError": (error) => Effect.fail(missingAutomation(error)),
-          "Automation.DisabledError": () => Effect.fail(disabled()),
-          "Permission.BlockedError": (error) => Effect.fail(new ForbiddenError({ message: error.message })),
-          "Permission.CorrectedError": (error) => Effect.fail(new ForbiddenError({ message: error.feedback })),
-          "Session.NotFoundError": (error) => Effect.fail(missingSession(error)),
-        }),
-      ),
     run: (id: Automation.ID) =>
       automations.runNow(id).pipe(
         Effect.map((data) => ({ data })),

@@ -20,7 +20,9 @@ Body:
 - `name: string` A short label shown in lists.
 - `trigger: Automation.Trigger`
 - `action: Automation.ActionInput`
-- `expires?: string`
+- `expires?: string` When it stops for good: an instant, a wall-clock time in tz, or "in 8 hours".
+- `timeout?: string` Max run duration for code and shell only, like "10 minutes" (no limit if unset).
+- `state?: unknown` Initial JSON state (`input.state` for code actions). Defaults to `null`.
 
 Returns: `{ data: Automation.Info }`
 
@@ -35,6 +37,21 @@ Returns: `{ data: Automation.Info }`
 Delete an automation.
 
 Returns: nothing
+
+## POST /api/experimental/automation/{automationID}/update (experimental)
+
+Replace an automation's name, trigger, action, and expiry. The action type cannot change, and an event automation keeps its trigger. A future trigger re-activates a paused or completed automation.
+
+Body:
+- `id: string`
+- `name?: string` A short label shown in lists.
+- `trigger?: Automation.Trigger`
+- `action?: Automation.ActionInput`
+- `expires?: string | false` When it stops for good: an instant, a wall-clock time in tz, "in 8 hours", or false to remove.
+- `timeout?: string | false` Max run duration for code and shell only, like "10 minutes", or false to remove.
+- `state?: unknown`
+
+Returns: `{ data: Automation.Info }`
 
 ## POST /api/experimental/automation/{automationID}/pause (experimental)
 
@@ -54,23 +71,11 @@ Run an active timer automation once now. Its schedule stays as it was, so it sti
 
 Returns: `{ data: Automation.Info }`
 
-## POST /api/experimental/automation/{automationID}/update (experimental)
-
-Replace an automation's name, trigger, action, and expiry. The action type cannot change, and an event automation keeps its trigger. A future trigger re-activates a paused or completed automation.
-
-Body:
-- `name: string` A short label shown in lists.
-- `trigger: Automation.Trigger`
-- `action: Automation.ActionInput`
-- `expires: string` When it stops for good: an instant, a wall-clock time in tz, or "in 8 hours". null removes the expiry.
-
-Returns: `{ data: Automation.Info }`
-
 ## Types
 
 - `Automation.ActionInput`: `Automation.PromptActionInput | Automation.CodeActionInput | Automation.ShellActionInput` What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode; { type: "shell", command } runs a fixed shell command.
 - `Automation.CodeActionInput`: `{ type: "code"; code: string; args?: unknown }`
-- `Automation.Info`: `{ id, name, projectID, sessionID, directory, trigger, tz, action, expires, status, nextDueAt, runCount, lastRunAt, lastOutcome, lastOutput, running, state, time }`
+- `Automation.Info`: `{ id, name, projectID, sessionID, directory, trigger, tz, action, expires, status, nextDueAt, runCount, lastRunAt, lastOutcome, lastOutput, timeout, running, state, time }`
 - `Automation.PromptActionInput`: `{ type: "prompt"; prompt: string; to?: Automation.Target; model?: Model.Ref }`
 - `Automation.ShellActionInput`: `{ type: "shell"; command: string }`
 - `Automation.Target`: `{ session: string; subagent?: unknown; model?: unknown } | { subagent: string; session?: unknown; model?: string }`

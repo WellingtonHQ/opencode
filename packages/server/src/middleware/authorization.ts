@@ -166,7 +166,7 @@ function ticketed(request: HttpServerRequest.HttpServerRequest) {
   )
 }
 
-/** Whether the request signs in with a session a pairing link issued rather than the server password, which wins. */
+/** Whether the request signs in with a session token issued by a pairing link rather than the server password. */
 export function pairedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
   return credentialFromRequest(request, config.username).pipe(
     Effect.map((credential) => {

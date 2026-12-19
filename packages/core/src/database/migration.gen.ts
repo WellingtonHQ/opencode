@@ -83,6 +83,9 @@ import m80 from "./migration/20261206024613_codemode_repl.js"
 import m81 from "./migration/20261206082423_codemode_repl_metadata.js"
 import m82 from "./migration/20261209143635_add_env_secret.js"
 import m83 from "./migration/20261209191917_session_media_blobs.js"
+import m84 from "./migration/20261210063519_automation_timeout.js"
+import m85 from "./migration/20261211112203_session_asset.js"
+import m86 from "./migration/20261218030000_session_doorbell.js"
 
 export const migrations = [
   m00,
@@ -169,4 +172,7 @@ export const migrations = [
   m81,
   m82,
   m83,
+  m84,
+  m85,
+  m86,
 ] satisfies DatabaseMigration.Migration[]

@@ -53,6 +53,18 @@ export const AutomationEndpoints = [
     success: Schema.Struct({ data: Automation.Info }),
     error: errors,
   }).annotateMerge(annotations("get", "Get automation", "Read one automation.")),
+  HttpApiEndpoint.patch("automation.update", "/api/experimental/automation/:automationID", {
+    params,
+    payload: UpdatePayload,
+    success: Schema.Struct({ data: Automation.Info }),
+    error: [...errors, InvalidRequestError, SessionNotFoundError],
+  }).annotateMerge(
+    annotations(
+      "update",
+      "Update automation",
+      "Update an automation in place, keeping its id, session, run count, and omitted fields. A new trigger or expires reactivates a done automation (a paused one stays paused), and runs in progress finish with the old settings. Updating an MCP event watch requires the automation_update tool in a local session.",
+    ),
+  ),
   HttpApiEndpoint.post("automation.pause", "/api/experimental/automation/:automationID/pause", {
     params,
     success: Schema.Struct({ data: Automation.Info }),
