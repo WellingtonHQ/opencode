@@ -28,6 +28,8 @@ export const registry = {
     "Keep Code Mode top-level declarations alive across execute calls within a session, persisted to SQLite with lazy unloading of cold bindings. Requires full_codemode.",
   codemode_shell_timeout:
     "Give the shell tool in Code Mode a `timeout` (default 10 minutes, max 2 hours) that stops the command and returns its output so far with `timedOut: true`, instead of letting it run until it exits.",
+  shell_stall:
+    "Wake the session that started a running shell command when its output stops growing, so the agent can act on a stalled command instead of letting it run silently (default 20 minutes, set the threshold with experimental.shell_stall_timeout).",
   codemode_agents:
     "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results.",
   machines: "Let a tool path name a machine, as in gpu:/work/train.py, and act on that machine's files and processes.",

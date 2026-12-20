@@ -74,6 +74,10 @@ export class Info extends Schema.Class<Info>("ConfigExperimental.Info")({
       description:
         'How long a location can go without session activity before its services are unloaded. Running sessions and background jobs keep a location loaded. Set to false to never unload (default: "60 minutes")',
     }),
+  shell_stall_timeout: Schema.DurationFromString.pipe(optional).annotate({
+    description:
+      'How long a running shell command can go without new output before its session is woken about the stall (default: "20 minutes")',
+  }),
   machine_relays: Schema.Union([Schema.Array(Machine.RelayUrl), Schema.Literal(false)])
     .pipe(optional)
     .annotate({

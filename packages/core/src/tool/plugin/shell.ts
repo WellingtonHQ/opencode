@@ -1,16 +1,18 @@
 export * as ShellTool from "./shell.js"
 
 import { ToolFailure } from "@opencode/ai/effect"
-import type { Context } from "@opencode/plugin/effect/plugin"
+// Collides with effect's Context (used for the stall references below), so the plugin context keeps an alias.
+import type { Context as PluginContext } from "@opencode/plugin/effect/plugin"
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
 import { ID } from "@opencode/schema/shell"
 import type { Shell as ShellSchema } from "@opencode/schema/shell"
 import { ShellPersistent } from "@opencode/schema/shell-persistent"
 import { Tool } from "@opencode/schema/tool"
 import path from "path"
-import { Clock, Deferred, Effect, Exit, Fiber, Option, PlatformError, Schema, Stream, Struct } from "effect"
+import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Option, PlatformError, Schema, Schedule, Stream, Struct } from "effect"
 import { Agent } from "../../agent.js"
 import { Bus } from "../../bus.js"
+import { Config } from "../../config.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { Environment } from "../../environment/index.js"
@@ -38,6 +40,14 @@ const MAX_TIMEOUT_MS = 10 * 60 * 1_000
 // A Code Mode command's timeout stops it: there it never moves to the background.
 export const CODEMODE_TIMEOUT_MS = 10 * 60 * 1_000
 export const CODEMODE_MAX_TIMEOUT_MS = 2 * 60 * 60 * 1_000
+// How often the stall sweep looks at running commands, and how long a command can go without new output
+// before its session is woken about it. The experimental.shell_stall_timeout config outranks the threshold.
+export const StallSweep = Context.Reference<Duration.Input>("@opencode/ShellTool/StallSweep", {
+  defaultValue: () => Duration.minutes(1),
+})
+export const StallThreshold = Context.Reference<Duration.Input>("@opencode/ShellTool/StallThreshold", {
+  defaultValue: () => Duration.minutes(20),
+})
 // How long a call the user interrupted waits for its stopped command to exit before settling with the output so far.
 const INTERRUPT_WAIT = "500 millis"
 
@@ -50,11 +60,14 @@ export const backgroundInstruction = (wait: boolean) =>
     ? "You will be notified when the command finishes, with its output. Keep working on anything that doesn't depend on it, and call `wait` when you have nothing else to do. Don't poll, sleep, or re-read its output while waiting."
     : BACKGROUND_INSTRUCTION
 
-/** The `background` input's description, which points at `wait` once it is offered. */
-export const backgroundParameter = (wait: boolean) =>
-  wait
-    ? "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call `wait` if you need the result before continuing. Don't poll for completion."
-    : "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. DO NOT poll for completion."
+/** The `background` input's description. It points at `wait` once it is offered, and mentions stall notices
+ * only while the sweep is enabled: a build with the flag off never sends one, so it must not promise one. */
+export const backgroundParameter = (wait: boolean, stall = false) => {
+  const stallNotice = stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
+  return wait
+    ? `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call \`wait\` if you need the result before continuing.${stallNotice} Don't poll for completion.`
+    : `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${stallNotice} DO NOT poll for completion.`
+}
 const OS =
   process.platform === "darwin"
     ? "macOS"
@@ -89,7 +102,7 @@ const description = (shell?: string, codeMode = false, codeModeTimeout = false, 
 const withPersistent = <Fields extends Schema.Struct.Fields>(base: Schema.Struct<Fields>) =>
   Schema.Struct({ ...base.fields, ...ShellPersistent.inputFields })
 
-const input = (wait: boolean, persistent = false) => {
+const input = (wait: boolean, persistent = false, stall = false) => {
   const base = Schema.Struct({
     command: Schema.String.annotate({ description: "Shell command string to execute" }),
     workdir: Schema.optionalKey(Schema.String).annotate({
@@ -99,7 +112,7 @@ const input = (wait: boolean, persistent = false) => {
     timeout: Schema.optionalKey(NonNegativeInt).annotate({
       description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
     }),
-    background: Schema.optionalKey(Schema.Boolean).annotate({ description: backgroundParameter(wait) }),
+    background: Schema.optionalKey(Schema.Boolean).annotate({ description: backgroundParameter(wait, stall) }),
   })
   return persistent ? withPersistent(base) : base
 }
@@ -217,6 +230,18 @@ const timedOut = (command: string, timeout: number, output: Output, capped: bool
         : `\`${shown}\` was stopped at its ${timeout / 1_000}-second timeout. If it needs longer, pass a larger timeout (max ${CODEMODE_MAX_TIMEOUT_MS}).`,
     output.output ? `Output so far:\n${output.output.replace(/\n$/, "")}` : "It printed nothing.",
     ...(output.fullOutputPath ? [`Full output: ${output.fullOutputPath}`] : []),
+  ].join("\n\n")
+}
+
+// What the session hears when a command goes quiet: the command, its shell ID, how long it has been
+// silent, and where its output so far lives, so the agent can act instead of waiting on nothing.
+const stallText = (info: ShellSchema.Info, silentMs: number) => {
+  const line = info.command.trim().split("\n")[0] ?? ""
+  const shown = line.length > 80 ? `${line.slice(0, 80)}…` : line
+  const minutes = Math.max(1, Math.round(silentMs / 60_000))
+  return [
+    `The background command \`${shown}\` (shell ID: ${info.id}) has produced no output for ${minutes} minutes. It is still running.`,
+    `Read its output file at ${info.file} to see what it has printed so far, then decide: keep waiting, stop the command, or act on what it printed. If it is stuck, stop it and report the output so far instead of waiting for it.`,
   ].join("\n\n")
 }
 
@@ -369,6 +394,54 @@ const startJob = Effect.fnUntraced(function* (
   return { job, settled }
 })
 
+// Wakes the session that started a command when its output stops growing, so a silent command cannot run for
+// hours unnoticed. One notice per stall episode; new output resets it. Module-level, like the notify function,
+// so the session module's self-referential Handle type resolves outside the plugin's own inference.
+const stallSweep = (
+  flags: Flag.Interface,
+  config: Config.Interface,
+  shell: Shell.Interface,
+  sessions: Pick<Session.Interface, "synthetic">,
+  baselines: Map<string, { size: number; lastGrowth: number; notified: boolean }>,
+): Effect.Effect<void, Session.SyntheticConflictError, never> =>
+  Effect.gen(function* () {
+    if (!(yield* flags.enabled("shell_stall"))) return
+    const configured = Config.latest(yield* config.entries(), "experimental")?.shell_stall_timeout
+    const threshold = Duration.toMillis(configured ?? (yield* StallThreshold))
+    const now = yield* Clock.currentTimeMillis
+    const running = yield* shell.list()
+    const seen = new Set<string>()
+    for (const info of running) {
+      const sessionID = info.metadata.sessionID
+      if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID)) continue
+      // A persistent shell is a daemon: silence is expected, so it is never told to check in.
+      if (ShellPersistent.isMarked(info.metadata)) continue
+      seen.add(info.id)
+      const output = yield* shell.output(info.id, { cursor: 0, limit: 0 }).pipe(Effect.orElseSucceed(() => undefined))
+      if (output === undefined) continue
+      const baseline = baselines.get(info.id)
+      if (baseline === undefined || output.size > baseline.size) {
+        baselines.set(info.id, { size: output.size, lastGrowth: now, notified: false })
+        continue
+      }
+      if (baseline.notified) continue
+      const silent = now - baseline.lastGrowth
+      if (silent < threshold) continue
+      baselines.set(info.id, { ...baseline, notified: true })
+      // A session deleted while its command ran has no one left to tell.
+      yield* sessions
+        .synthetic({
+          sessionID,
+          description: info.command,
+          text: stallText(info, silent),
+          metadata: { source: "shell", shellID: info.id, state: "stalled", silentMinutes: Math.round(silent / 60_000) },
+        })
+        // The synthetic result is a payload object, not void; mapping it away keeps the sweep's return type void.
+      .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+    }
+    for (const id of [...baselines.keys()]) if (!seen.has(id)) baselines.delete(id)
+  })
+
 /** The tool result of a call whose command moved to the background. */
 export const backgroundToolResult = (info: ShellSchema.Info, wait: boolean) => {
   // Narrowed to what a backgrounded command reports, so it can be published as is.
@@ -433,7 +506,7 @@ export const reattach = Effect.fnUntraced(function* (input: {
 
 export const Plugin = {
   id: "opencode.tool.shell",
-  effect: Effect.fn("ShellTool.Plugin")(function* (ctx: Context) {
+  effect: Effect.fn("ShellTool.Plugin")(function* (ctx: PluginContext) {
     const sessions = yield* Session.Service
     const agents = yield* Agent.Service
     const jobs = yield* Job.Service
@@ -445,6 +518,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
     const ripgrep = yield* RipgrepBinary.Service
+    const config = yield* Config.Service
 
     const isPairedMachine = (target: FileAccess.Target) =>
       target.machine !== undefined && !Workspace.isID(target.machine)
@@ -923,6 +997,13 @@ export const Plugin = {
       Stream.runForEach(() => ctx.tool.reload()),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // One baseline per running command: output size, last growth, and whether this stall episode already notified.
+    const stallBaselines = new Map<string, { size: number; lastGrowth: number; notified: boolean }>()
+    yield* stallSweep(flags, config, shell, sessions, stallBaselines).pipe(
+      Effect.repeat(Schedule.spaced(yield* StallSweep)),
+      Effect.forkScoped({ startImmediately: true }),
+    )
+
     const runSync = Effect.runSyncWith(yield* Effect.context())
     yield* ctx.tool
       .transform((editor) => {
@@ -951,7 +1032,7 @@ export const Plugin = {
               }
             : { codemode: false },
           description: description(shellName, false, false, join),
-          input: input(waitOffered(flags), join),
+          input: input(waitOffered(flags), join, state.shell_stall.enabled),
           output: StructuredOutput,
           execute,
         })
