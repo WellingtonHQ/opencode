@@ -37,16 +37,24 @@ rem
 rem Run install-all-windows.bat afterwards to install the CLI and the desktop
 rem app, and to optionally restart the background server.
 rem
-rem How it works (see packages/cli, packages/desktop, packages/client):
+rem How it works (see packages/cli, packages/desktop):
 rem   - The CLI is built for channel "dev" with a unique version. The channel
 rem     is baked into the binary and selects the service registration file
 rem     (%USERPROFILE%\.local\state\opencode\service.json); "dev" is the
 rem     channel of the installed desktop app, so both address the same
 rem     service. The unique version stops the desktop from reusing a stale
 rem     staged CLI (it stages under a version-named folder).
-rem   - The desktop build packages packages\cli\dist\cli-windows-x64-baseline
-rem     (selected with OPENCODE_TARGET=windows-x64-baseline) into its
-rem     installer, so the app and its private CLI share one version.
+rem   - The CLI embeds the Rune web UI built by
+rem     packages\desktop\scripts\web.ps1 (the wasm32 bundle under
+rem     packages\desktop\target\web).
+rem   - The desktop installer comes from
+rem     packages\desktop\apps\installer\scripts\package.ps1, which
+rem     packages the freshly built CLI (via OPENCODE_RUNE_CLI_BIN) into the
+rem     install folder, so the app and its private CLI share one version. The
+rem     installer lands in packages\desktop\dist as
+rem     OpenCode-Rune-<version>-windows-x64-setup.exe, and
+rem     packages\desktop\dist\opencode-cli.version records the bundled CLI
+rem     version for the install script.
 rem   - "opencode service restart" from the new CLI stops the registered
 rem     server and starts the new binary in its place. The server keeps its
 rem     address, port and credentials (the user environment variables
@@ -149,11 +157,22 @@ cd /d "%~dp0" || goto :fail
 call bun install --frozen-lockfile
 if errorlevel 1 goto :fail
 
-rem === 1. Build the CLI with its embedded web UI =============================
-rem OPENCODE_TARGET selects the exact package the desktop build packages
-rem (cli-windows-x64-baseline); when set, it overrides the --single and
-rem --baseline flags. --skip-install: installing is install-all-windows.bat's
-rem job.
+rem === 1. Build the Rune web bundle (embedded in the CLI) ====================
+rem The CLI build embeds packages\desktop\target\web. web.ps1 builds the
+rem wasm32 bundle with the toolchain pinned by rust-toolchain.toml, runs
+rem wasm-bindgen at the Cargo.lock version, and runs wasm-opt when present.
+cd /d "%~dp0packages\desktop" || goto :fail
+pwsh -NoProfile -File "%~dp0packages\desktop\scripts\web.ps1" -NoServe
+if errorlevel 1 goto :fail
+if not exist "%~dp0packages\desktop\target\web" (
+    echo ERROR: the web build did not produce packages\desktop\target\web
+    goto :fail
+)
+echo Web bundle built: %~dp0packages\desktop\target\web
+
+rem === 2. Build the CLI with its embedded web UI =============================
+rem OPENCODE_TARGET selects the exact CLI package (cli-windows-x64-baseline).
+rem --skip-install: installing is install-all-windows.bat's job.
 set "OPENCODE_TARGET=windows-x64-baseline"
 cd /d "%~dp0packages\cli" || goto :fail
 call bun run build --skip-install
@@ -164,22 +183,29 @@ if not exist "%CLI_BIN%" (
 )
 echo CLI built: %CLI_BIN%
 
-rem === 2. Build and package the desktop against that CLI =====================
-rem OPENCODE_CLI_DIST points the desktop build at the freshly built CLI so it
-rem is packaged instead of rebuilt or downloaded. OPENCODE_TARGET selects the
-rem windows-x64 CLI package and node-pty prebuild for packaging.
+rem === 3. Build and package the desktop against that CLI =====================
+rem package.ps1 needs OPENCODE_RUNE_VERSION and OPENCODE_RUNE_BUILD_CHANNEL,
+rem and the app's --version check must report them. OPENCODE_RUNE_CLI_BIN
+rem points the installer at the freshly built CLI so it is packaged instead
+rem of being downloaded from npm. -Profile dev compiles without PGO, which is
+rem far faster than the release profile and fine for a local install. cargo
+rem runs from packages\desktop, where the workspace Cargo.toml lives.
 cd /d "%~dp0packages\desktop" || goto :fail
-set "OPENCODE_CLI_DIST=%~dp0packages\cli\dist"
-set "OPENCODE_TARGET=windows-x64"
-call bun run build
+set "OPENCODE_TARGET="
+set "OPENCODE_RUNE_VERSION=%OPENCODE_VERSION%"
+set "OPENCODE_RUNE_BUILD_CHANNEL=%OPENCODE_CHANNEL%"
+set "OPENCODE_RUNE_CLI_BIN=%CLI_BIN%"
+set "DESKTOP_OUT=%~dp0packages\desktop\dist"
+pwsh -NoProfile -File "%~dp0packages\desktop\apps\installer\scripts\package.ps1" -Out "%DESKTOP_OUT%" -Profile dev
 if errorlevel 1 goto :fail
-call bun x electron-builder --win --x64 --publish never --config electron-builder.config.ts
-if errorlevel 1 goto :fail
-set "INSTALLER=%~dp0packages\desktop\dist\opencode-desktop-win-x64.exe"
+set "INSTALLER=%DESKTOP_OUT%\OpenCode-Rune-%OPENCODE_VERSION%-windows-x64-setup.exe"
 if not exist "%INSTALLER%" (
     echo ERROR: the desktop build did not produce %INSTALLER%
     goto :fail
 )
+rem Records the CLI version the installer bundles, for the install script's
+rem version-match check.
+> "%DESKTOP_OUT%\opencode-cli.version" echo %OPENCODE_VERSION%
 echo Desktop installer built: %INSTALLER%
 
 

@@ -29,8 +29,8 @@ echo %date% %time% > "%LOCK%"
 rem ============================================================================
 rem Install everything build-all-windows.bat produced:
 rem   1. the CLI binary into %USERPROFILE%\.opencode\bin
-rem   2. the desktop app (runs the NSIS installer; it prompts to close the
-rem      app if it is running)
+rem   2. the desktop app (runs the setup installer; close the app first if
+rem      it is running)
 rem   3. stop and restart the background server so the phone's web app picks
 rem      up the new interface, then verify it
 rem
@@ -71,8 +71,17 @@ if not defined RESTART_SERVICE echo Skipping: server stop and restart
 set "CLI_DIST=%~dp0packages\cli\dist\cli-windows-x64-baseline"
 set "CLI_BIN=%CLI_DIST%\bin\opencode.exe"
 set "CLI_PKG=%CLI_DIST%\package.json"
-set "DESKTOP_CLI_VERSION_FILE=%~dp0packages\desktop\resources\opencode-cli.version"
-set "INSTALLER=%~dp0packages\desktop\dist\opencode-desktop-win-x64.exe"
+set "DESKTOP_CLI_VERSION_FILE=%~dp0packages\desktop\dist\opencode-cli.version"
+rem The newest setup package in the dist folder: the version in its name is
+rem unique per build-all-windows.bat run.
+set "INSTALLER="
+for /f "delims=" %%f in ('dir /b /o-d "%~dp0packages\desktop\dist\OpenCode-Rune-*-windows-x64-setup.exe" 2^>nul') do (
+    if not defined INSTALLER (
+        set "INSTALLER=%~dp0packages\desktop\dist\%%f"
+        goto :installer_found
+    )
+)
+:installer_found
 
 rem === Pre-flight checks ======================================================
 if not exist "%CLI_BIN%" (

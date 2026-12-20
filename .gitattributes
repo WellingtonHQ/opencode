@@ -1,5 +1,8 @@
 # Windows core.autocrlf breaks byte-for-byte comparisons of generated files.
 * text=auto eol=lf
+# Batch files must keep CRLF in the working copy: cmd.exe misparses LF-only
+# .bat files (goto labels and for loops can skip lines).
+*.bat text eol=crlf
 
 packages/core/migration/**/snapshot.json linguist-generated
 packages/core/src/database/migration.gen.ts linguist-generated
