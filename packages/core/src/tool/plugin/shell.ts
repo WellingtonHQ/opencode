@@ -60,11 +60,14 @@ export const backgroundInstruction = (wait: boolean) =>
     ? "You will be notified when the command finishes, with its output. Keep working on anything that doesn't depend on it, and call `wait` when you have nothing else to do. Don't poll, sleep, or re-read its output while waiting."
     : BACKGROUND_INSTRUCTION
 
-/** The `background` input's description, which points at `wait` once it is offered. */
-export const backgroundParameter = (wait: boolean) =>
-  wait
-    ? "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call `wait` if you need the result before continuing. If it stops producing output for a while, you will be told it has stalled. Don't poll for completion."
-    : "Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes. If it stops producing output for a while, you will be told it has stalled. DO NOT poll for completion."
+/** The `background` input's description. It points at `wait` once it is offered, and mentions stall notices
+ * only while the sweep is enabled: a build with the flag off never sends one, so it must not promise one. */
+export const backgroundParameter = (wait: boolean, stall = false) => {
+  const stallNotice = stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
+  return wait
+    ? `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call \`wait\` if you need the result before continuing.${stallNotice} Don't poll for completion.`
+    : `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${stallNotice} DO NOT poll for completion.`
+}
 const OS =
   process.platform === "darwin"
     ? "macOS"
@@ -99,7 +102,7 @@ const description = (shell?: string, codeMode = false, codeModeTimeout = false, 
 const withPersistent = <Fields extends Schema.Struct.Fields>(base: Schema.Struct<Fields>) =>
   Schema.Struct({ ...base.fields, ...ShellPersistent.inputFields })
 
-const input = (wait: boolean, persistent = false) => {
+const input = (wait: boolean, persistent = false, stall = false) => {
   const base = Schema.Struct({
     command: Schema.String.annotate({ description: "Shell command string to execute" }),
     workdir: Schema.optionalKey(Schema.String).annotate({
@@ -109,7 +112,7 @@ const input = (wait: boolean, persistent = false) => {
     timeout: Schema.optionalKey(NonNegativeInt).annotate({
       description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
     }),
-    background: Schema.optionalKey(Schema.Boolean).annotate({ description: backgroundParameter(wait) }),
+    background: Schema.optionalKey(Schema.Boolean).annotate({ description: backgroundParameter(wait, stall) }),
   })
   return persistent ? withPersistent(base) : base
 }
@@ -1028,7 +1031,7 @@ export const Plugin = {
               }
             : { codemode: false },
           description: description(shellName, false, false, join),
-          input: input(waitOffered(flags), join),
+          input: input(waitOffered(flags), join, state.shell_stall.enabled),
           output: StructuredOutput,
           execute,
         })
