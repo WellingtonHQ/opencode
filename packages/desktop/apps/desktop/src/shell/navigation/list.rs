@@ -271,17 +271,20 @@ pub fn view(s: &App, p: &Pal) -> El {
     // `sidebar-list` stays subscribed to `Route::Session` selection changes.
     let auto_active = *rune::Tracked::untracked(&s.route) == Route::Automations && !s.settings_open();
     let home_active = s.home_shown();
+    let settings_active = s.settings_open();
     let actions_ver = (
         (p.theme, p.generation, p.dark, p.forced, p.readable, opencode_ui::readability::stamp()),
         opencode_i18n::locale().id(),
         home_active,
         auto_active,
+        settings_active,
     );
     let actions = rune::memo("nav-sessions-actions", actions_ver, || {
         let new_btn = action_btn(p, "nav-new", &ic::EDIT, t!("command.session.new"), false);
         let home = action_btn(p, "nav-home", &crate::view::sidebar::pinned_area::SESSIONS_STACK, t!("home.title"), home_active);
         let search = action_btn(p, "nav-search", &ic::MAGNIFYING_GLASS, t!("command.session.search"), false);
         let automations = action_btn(p, "nav-automations", &crate::automations::CLOCK, t!("automations.title"), auto_active);
+        let settings = action_btn(p, "nav-settings", &ic::SETTINGS_GEAR, t!("sidebar.settings"), settings_active);
         col()
             .w_full()
             .gap(3.0)
@@ -291,6 +294,11 @@ pub fn view(s: &App, p: &Pal) -> El {
             }))
             .child(search.on_press(App::open_session_search))
             .child(automations.on_press(|s: &mut App, tx: &mut Tx| crate::automations::toggle(s, tx)))
+            .child(settings.on_press(|s: &mut App, tx: &mut Tx| {
+                if !s.settings_open() {
+                    s.toggle_settings(tx);
+                }
+            }))
     });
 
     let shelf_idx = settings.running_tray().then_some(list_view.shelf_idx).flatten();
