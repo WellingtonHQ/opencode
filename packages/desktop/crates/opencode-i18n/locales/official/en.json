@@ -2225,6 +2225,8 @@
   "settings.timeline.row.backgroundActivity.title": "Background activity",
   "settings.timeline.row.foldUserMessages.description": "Show the first few lines. Expand to read your full message.",
   "settings.timeline.row.foldUserMessages.title": "Collapse long messages",
+  "settings.timeline.row.messageMetadata.description": "Show the model and timestamp under each assistant reply",
+  "settings.timeline.row.messageMetadata.title": "Message details",
   "settings.timeline.row.turnDiffs.description": "List the files each turn changed when it finishes",
   "settings.timeline.row.turnDiffs.title": "Changed files",
   "settings.timeline.row.width.comfortable": "Comfortable",

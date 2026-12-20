@@ -91,6 +91,9 @@ pub(crate) const PREFERENCES: &[PreferenceRow] = &[
         .keywords("fold collapse long messages prompts read more")
         .label_static(),
     timeline_switch("settings-show-turn-diffs", "turn-diffs-switch", key!("settings.timeline.row.turnDiffs.title"), key!("settings.timeline.row.turnDiffs.description"), |s| s.turn_diffs, |x, on| x.turn_diffs = on),
+    timeline_switch("settings-message-metadata", "message-metadata-switch", key!("settings.timeline.row.messageMetadata.title"), key!("settings.timeline.row.messageMetadata.description"), |s| s.show_message_metadata, |x, on| x.show_message_metadata = on)
+        .keywords("timestamp time date model details footer")
+        .label_static(),
     timeline_switch("settings-wrap-code-blocks", "wrap-code-blocks-switch", key!("settings.timeline.row.wrapCodeBlocks.title"), key!("settings.timeline.row.wrapCodeBlocks.description"), |s| s.wrap_code_blocks, |x, on| x.wrap_code_blocks = on)
         .keywords("code wrap lines horizontal scroll")
         .label_static(),

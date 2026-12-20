@@ -481,9 +481,11 @@ pub(super) fn hash_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
+    show_metadata: bool,
 ) -> u64 {
     let mut h = DefaultHasher::new();
     facts.narrow.hash(&mut h);
+    show_metadata.hash(&mut h);
     if let Some(m) = facts.model {
         (true, model_name.unwrap_or_default(), &m.variant).hash(&mut h);
     } else {
@@ -508,12 +510,19 @@ pub(super) fn build_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
+    show_metadata: bool,
 ) -> Vec<(String, bool, Option<String>)> {
     let mut items = Vec::new();
     if let Some(m) = facts.model {
         items.push((model_name.unwrap_or_default(), false, None));
         if let Some(variant) = capitalize_variant(&m.variant) {
             items.push((variant, true, None));
+        }
+    }
+    // Message details: the reply's sent time, in the same face as the duration's tooltip.
+    if show_metadata {
+        if let Some((done, _)) = facts.duration.filter(|&(done, _)| done > 0) {
+            items.push((format_sent(done, now_min.unwrap_or(0)), false, None));
         }
     }
     if let Some((done, total)) = facts.duration {

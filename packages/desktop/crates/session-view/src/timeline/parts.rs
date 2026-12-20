@@ -539,7 +539,7 @@ pub(super) fn reply_meta_stamp<S: TimelineHost>(s: &S, t: &Transcript, message: 
         .duration
         .filter(|&(done, _)| done > 0)
         .map(|_| s.now_minute_ms());
-    ui::hash_reply_meta(&facts, model_name, now_min)
+    ui::hash_reply_meta(&facts, model_name, now_min, s.show_message_metadata())
 }
 
 pub(super) fn reply_meta<S: TimelineHost>(
@@ -553,7 +553,7 @@ pub(super) fn reply_meta<S: TimelineHost>(
         .duration
         .filter(|&(done, _)| done > 0)
         .map(|_| s.now_minute_ms());
-    ui::build_reply_meta(&facts, model_name, now_min)
+    ui::build_reply_meta(&facts, model_name, now_min, s.show_message_metadata())
 }
 
 /// The Sources experiment's chip for the turn ending at `index`, when the experiment is on.

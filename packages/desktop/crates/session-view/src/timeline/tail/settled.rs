@@ -22,6 +22,9 @@ pub(super) fn footer<S: TimelineHost>(
 ) -> El {
     let leaving = mask.is_some_and(|m| m[2]);
     let label = interrupted || mask.is_some_and(|m| m[1]);
+    // Message details keeps the footer up without a hover.
+    let always = s.show_message_metadata();
+    let revealed = shown || leaving || always;
     // Put the persistent label before the hover-only controls. Copy may still be
     // waiting for the last text, or hidden on an older reply.
     let mut tail = row().key("tail").h(COPY).frame_motion(INSTANT);
@@ -33,21 +36,21 @@ pub(super) fn footer<S: TimelineHost>(
         let button = copy_button(s, p, &t.session, t.messages[i].id(), shown, turn);
         let margin = if chip.is_some() { 4.0 } else if label { 0.0 } else { COPY_AT.0 };
         let mut content = row().key("actions").h(COPY).gap(4.0).center_y().child(button.ml(margin));
-        if shown || leaving {
+        if revealed {
             let meta = reply_meta(s, t, i);
-            if !meta.is_empty() { content = content.child(meta_row(p, meta)); }
+            if !meta.is_empty() { content = content.child(meta_row(p, meta, always)); }
         }
-        items = items.children(chip).child(if keep_copy { content } else { crate::style::hover_reveal(content) });
+        items = items.children(chip).child(if keep_copy || always { content } else { crate::style::hover_reveal(content) });
     }
     if let Some(f) = tracks {
         let delay = f.handoff_delay(s.working_state().poll_clock());
         items = items.live_opacity(f.footer.binding_after(delay));
         tail = tail.live_opacity(f.interrupted.binding_after(delay));
     } else {
-        items = items.opacity(if shown { 1.0 } else { 0.0 }).opacity_motion(INSTANT);
+        items = items.opacity(if revealed { 1.0 } else { 0.0 }).opacity_motion(INSTANT);
         tail = tail.opacity(if interrupted { 1.0 } else { 0.0 }).opacity_motion(INSTANT);
     }
-    if !shown { items = items.inert().a11y_hidden(); }
+    if !revealed { items = items.inert().a11y_hidden(); }
     if !interrupted { tail = tail.inert().a11y_hidden(); }
     row().key("reply-footer").h(COPY).gap(if label && reply.is_some() { 4.0 } else { 0.0 }).center_y()
         .frame_motion(INSTANT).child(tail).child(items).pin(Some(0.0), Some(y), Some(0.0), None)
@@ -111,7 +114,7 @@ pub(super) fn copy_button<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &s
 }
 
 /// The footer's "Model · 1s", faint, with optional sent-time tooltip on duration (`opencode#67995`).
-pub(super) fn meta_row(p: &Pal, items: Vec<(String, bool, Option<String>)>) -> El {
+pub(super) fn meta_row(p: &Pal, items: Vec<(String, bool, Option<String>)>, always: bool) -> El {
     let mut r = row().key("meta").h(COPY).gap(4.0).center_y().a11y_hidden();
     for (k, (label, variant, tooltip)) in items.into_iter().enumerate() {
         if k > 0 && !variant {
@@ -124,7 +127,7 @@ pub(super) fn meta_row(p: &Pal, items: Vec<(String, bool, Option<String>)>) -> E
         };
         r = r.child(item);
     }
-    crate::style::hover_reveal(r)
+    if always { r } else { crate::style::hover_reveal(r) }
 }
 
 /// Match packages/session-ui/src/timeline-next/row.tsx: only copy landed reply text.

@@ -627,6 +627,11 @@ pub trait TimelineHost: Sized + 'static {
     fn wrap_code_blocks(&self) -> bool {
         false
     }
+    /// Settings › Preferences › Message details (Rune's own `showMessageMetadata`): settled
+    /// replies' footers show their timestamp, not only on hover.
+    fn show_message_metadata(&self) -> bool {
+        false
+    }
     /// Per-block code-wrap overrides keyed by `"{row_key}:{block_index}"`.
     fn code_wrap_overrides(&self) -> Option<&std::collections::HashMap<String, bool>> {
         None
