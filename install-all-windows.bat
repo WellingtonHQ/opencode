@@ -29,8 +29,8 @@ echo %date% %time% > "%LOCK%"
 rem ============================================================================
 rem Install everything build-all-windows.bat produced:
 rem   1. the CLI binary into %USERPROFILE%\.opencode\bin
-rem   2. the desktop app (runs the setup installer; close the app first if
-rem      it is running)
+rem   2. the desktop app (runs the setup installer silently: it closes the
+rem      app if it is still open, then relaunches it)
 rem   3. stop and restart the background server so the phone's web app picks
 rem      up the new interface, then verify it
 rem
@@ -165,9 +165,9 @@ if errorlevel 1 (
 rem === 2. Install the desktop app ============================================
 if not defined INSTALL_DESKTOP goto :skip_desktop
 echo.
-echo Installing the desktop app. The installer will prompt you to close it
-echo if necessary.
-start /wait "" "%INSTALLER%"
+echo Installing the desktop app. The installer runs silently: it closes the
+echo app if it is still open, then relaunches it.
+start /wait "" "%INSTALLER%" --silent --desktop-shortcut --launch
 if errorlevel 1 (
     echo WARNING: the desktop installer did not complete successfully
 ) else (
@@ -211,8 +211,10 @@ set "VERIFY_PS1=%TEMP%\opencode-verify-%RANDOM%-%RANDOM%.ps1"
 >> "%VERIFY_PS1%" echo $server = $api.Content ^| ConvertFrom-Json
 >> "%VERIFY_PS1%" echo if ($server.version -ne $env:OPENCODE_VERSION) { throw ('server version ' + $server.version + ' does not match ' + $env:OPENCODE_VERSION) }
 >> "%VERIFY_PS1%" echo if ($server.pid -ne $info.pid) { throw 'server process does not match the registration' }
->> "%VERIFY_PS1%" echo $shell = Invoke-WebRequest -Uri $info.url -Headers $h -UseBasicParsing
->> "%VERIFY_PS1%" echo $m = [regex]::Match($shell.Content, '<script[^^^>]*\bsrc="([^"]+)"')
+rem The shell can lag the API for a moment right after a restart, so the
+rem fetch gets five passes.
+>> "%VERIFY_PS1%" echo $m = $null
+>> "%VERIFY_PS1%" echo foreach ($i in 1..5) { $shell = Invoke-WebRequest -Uri $info.url -Headers $h -UseBasicParsing; $m = [regex]::Match($shell.Content, '<script[^^^>]*\bsrc="([^"]+)"'); if ($m.Success) { break }; Start-Sleep -Milliseconds 1500 }
 >> "%VERIFY_PS1%" echo if (-not $m.Success) { throw 'web UI shell names no entry script' }
 >> "%VERIFY_PS1%" echo $entry = Invoke-WebRequest -Uri ([uri]::new([uri]$info.url, $m.Groups[1].Value).AbsoluteUri) -Headers $h -UseBasicParsing
 >> "%VERIFY_PS1%" echo if ([int]$entry.Content.Length -eq 0) { throw 'web UI entry script is empty' }
@@ -228,6 +230,32 @@ if not "%VERIFY_ERROR%"=="0" (
 echo.
 echo The phone now reaches the new web UI. If it still looks old, force a
 echo reload of the page (the web app can cache its interface).
+
+rem === 5. Wake the agent session that launched this install (if any) =======
+rem An agent session that started this install was interrupted by the service
+rem stop above. Its conversation is durable server-side, so one enqueued
+rem prompt wakes it to read this log and report. OPENCODE_SESSION_ID is in
+rem the environment only when an agent launched the install; without it this
+rem step is a no-op.
+if not defined OPENCODE_SESSION_ID goto :wake_done
+set "WAKE_PS1=%TEMP%\opencode-wake-%RANDOM%-%RANDOM%.ps1"
+> "%WAKE_PS1%" echo $ErrorActionPreference = 'Stop'
+>> "%WAKE_PS1%" echo $reg = Join-Path $env:USERPROFILE '.local\state\opencode\service.json'
+>> "%WAKE_PS1%" echo $info = Get-Content $reg -Raw ^| ConvertFrom-Json
+>> "%WAKE_PS1%" echo $cred = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($info.username + ':' + $info.password))
+>> "%WAKE_PS1%" echo $h = @{ Authorization = 'Basic ' + $cred }
+>> "%WAKE_PS1%" echo $log = $env:TEMP + '\opencode\install-all.log'
+>> "%WAKE_PS1%" echo $msg = 'The unattended desktop reinstall you launched has finished. Read the install log at ' + $log + ' and report whether the desktop install, the service restart, and the server verification succeeded.'
+>> "%WAKE_PS1%" echo $body = @{ text = $msg } ^| ConvertTo-Json -Compress
+>> "%WAKE_PS1%" echo Invoke-WebRequest -Uri ($info.url + '/api/session/' + $env:OPENCODE_SESSION_ID + '/prompt') -Method Post -Headers $h -Body $body -ContentType 'application/json' -UseBasicParsing ^| Out-Null
+>> "%WAKE_PS1%" echo Write-Output ('wake prompt sent to session ' + $env:OPENCODE_SESSION_ID)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%WAKE_PS1%"
+set "WAKE_ERROR=%errorlevel%"
+del "%WAKE_PS1%" >nul 2>nul
+if not "%WAKE_ERROR%"=="0" (
+    echo WARNING: could not send the wake prompt to session %OPENCODE_SESSION_ID%
+)
+:wake_done
 if defined INSTALL_DESKTOP goto :done
 echo.
 echo NOTE: the desktop app was not updated. The previously installed desktop
@@ -237,10 +265,12 @@ goto :done
 :done
 del "%LOCK%" >nul 2>nul
 del "%STOP_PS1%" >nul 2>nul
+del "%WAKE_PS1%" >nul 2>nul
 endlocal
 exit /b 0
 
 :fail
 del "%LOCK%" >nul 2>nul
 del "%STOP_PS1%" >nul 2>nul
+del "%WAKE_PS1%" >nul 2>nul
 exit /b 1
