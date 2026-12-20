@@ -482,7 +482,7 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
   ) => {
     if (globalThis.process.platform === "win32") {
       return Effect.callback<void, PlatformError.PlatformError>((resume) => {
-        NodeChildProcess.exec(`taskkill /pid ${proc.pid} /T /F`, { windowsHide: true }, (err) => {
+        NodeChildProcess.exec(`taskkill /pid ${proc.pid} /T /F`, { windowsHide: false }, (err) => {
           if (err) return resume(Effect.fail(toPlatformError("kill", toError(err), command)))
           resume(Effect.void)
         })
@@ -572,7 +572,10 @@ const makeCrossSpawnSpawner = Effect.gen(function* () {
               stdio: stdios(sin, sout, serr, extra),
               detached: command.options.detached ?? process.platform !== "win32",
               shell: command.options.shell,
-              windowsHide: process.platform === "win32",
+              // Bun reinterprets windowsHide on Windows as CREATE_NEW_CONSOLE, giving every child its
+              // own visible console. Children must inherit the parent's console instead; the detached
+              // service is guaranteed a hidden one by HiddenConsole.attach (packages/cli).
+              windowsHide: false,
             }),
             Effect.fnUntraced(
               function* ([proc, closed, exited, stopOutput]) {

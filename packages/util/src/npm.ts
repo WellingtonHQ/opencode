@@ -274,7 +274,8 @@ const layer = Layer.effect(
           ...(input.update ? { preferOnline: true, noGitRevCache: true } : {}),
           // Audit reports are unused here, but Arborist waits for them before completing an install.
           audit: false,
-          windowsHide: true,
+          // Bun maps windowsHide to CREATE_NEW_CONSOLE; inherit the parent console
+          windowsHide: false,
         }
         const arborist = new Arborist({
           ...options,
@@ -438,7 +439,8 @@ const layer = Layer.effect(
         noGitRevCache: true,
         ignoreScripts: true,
         // Pacote spawns Git directly rather than through AppProcess.
-        windowsHide: true,
+        // Bun maps windowsHide to CREATE_NEW_CONSOLE; inherit the parent console
+        windowsHide: false,
       }
       const available = yield* Effect.tryPromise({
         try: async () =>
@@ -476,7 +478,7 @@ const layer = Layer.effect(
           options: Record<string, unknown>,
         ) => { resolve(): Promise<string>; resolvedRef: { readonly type: string } | null }
       }
-      const fetcher = new GitFetcher(pkg, { ...(yield* NpmConfig.load(root)), ignoreScripts: true, windowsHide: true })
+      const fetcher = new GitFetcher(pkg, { ...(yield* NpmConfig.load(root)), ignoreScripts: true, windowsHide: false })
       yield* Effect.tryPromise({
         try: () => fetcher.resolve(),
         catch: (cause) => new InstallFailedError({ dir: root, cause }),
