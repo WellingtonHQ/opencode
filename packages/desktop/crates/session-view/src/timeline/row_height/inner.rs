@@ -31,6 +31,7 @@ pub(super) trait Host {
     fn transcript_source_id(&self) -> u64;
     fn timeline_detail(&self) -> Detail;
     fn wrap_code_blocks(&self) -> bool;
+    fn show_message_metadata(&self) -> bool;
     fn timeline_tiles(&self) -> bool;
     fn content_width(&self) -> f32;
     fn media_store(&self) -> &MediaStore;
@@ -69,6 +70,9 @@ impl<S: TimelineHost> Host for S {
     }
     fn wrap_code_blocks(&self) -> bool {
         <S as TimelineHost>::wrap_code_blocks(self)
+    }
+    fn show_message_metadata(&self) -> bool {
+        <S as TimelineHost>::show_message_metadata(self)
     }
     fn timeline_tiles(&self) -> bool {
         <S as TimelineHost>::timeline_tiles(self)
@@ -600,6 +604,7 @@ pub(super) fn estimates_version(
         crate::style::narrow(),
         s.fold_user_messages(),
         s.wrap_code_blocks(),
+        s.show_message_metadata(),
         settling,
     )
         .hash(&mut h);
@@ -652,12 +657,21 @@ pub(super) fn estimate(
             let col_w_tenths = (col_w * 10.0).ceil() as usize;
             (col_w_tenths > 0)
                 .then(|| {
-                    summary::cached_markdown_estimate(
+                    let base = summary::cached_markdown_estimate(
                         a.part_gen(*part),
                         body,
                         col_w_tenths,
                         effective_wrap,
-                    )
+                    )?;
+                    // Message details: the settled sent-time label under the text.
+                    let time = if s.show_message_metadata()
+                        && a.completed.get().or(Some(a.created)).filter(|&v| v > 0).is_some()
+                    {
+                        super::super::parts::SENT_TIME_H
+                    } else {
+                        0.0
+                    };
+                    Some(base + time)
                 })
                 .flatten()
         }

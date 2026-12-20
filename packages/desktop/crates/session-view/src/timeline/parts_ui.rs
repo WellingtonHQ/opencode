@@ -194,6 +194,7 @@ pub(super) fn prompt_footer(
     sent: Option<String>,
     hover: String,
     open: bool,
+    always: bool,
     compact: bool,
 ) -> Option<El> {
     use super::super::rhythm;
@@ -216,7 +217,7 @@ pub(super) fn prompt_footer(
         .children(copy)
         .children(actions)
         .children(time);
-    let items = if open || crate::style::hover_none() {
+    let items = if open || always || crate::style::hover_none() {
         items.opacity(1.0).opacity_motion(INSTANT)
     } else {
         items.group_opacity(0.0, 1.0)
@@ -351,7 +352,7 @@ pub(super) fn sent_label(id: &str, now: i64) -> Option<String> {
     )
 }
 
-fn format_sent(ms: i64, now: i64) -> String {
+pub(super) fn format_sent(ms: i64, now: i64) -> String {
     use opencode_i18n::date::{self, Style};
     let (sent, today) = (
         crate::turn_errors::moment(rune::LocalTime::at(ms)),
@@ -510,19 +511,12 @@ pub(super) fn build_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
-    show_metadata: bool,
 ) -> Vec<(String, bool, Option<String>)> {
     let mut items = Vec::new();
     if let Some(m) = facts.model {
         items.push((model_name.unwrap_or_default(), false, None));
         if let Some(variant) = capitalize_variant(&m.variant) {
             items.push((variant, true, None));
-        }
-    }
-    // Message details: the reply's sent time, in the same face as the duration's tooltip.
-    if show_metadata {
-        if let Some((done, _)) = facts.duration.filter(|&(done, _)| done > 0) {
-            items.push((format_sent(done, now_min.unwrap_or(0)), false, None));
         }
     }
     if let Some((done, total)) = facts.duration {

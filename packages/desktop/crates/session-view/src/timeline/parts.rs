@@ -347,7 +347,7 @@ pub fn user_bubble<S: TimelineHost>(
     let footer = (!below).then(|| {
         let copy = has_body.then(|| copy_prompt_button(s, p, id, body, turn));
         let actions = s.user_actions(p, session, id);
-        ui::prompt_footer(p, copy, actions, sent_label(id, s.now_minute_ms()), hover, open, compact)
+        ui::prompt_footer(p, copy, actions, sent_label(id, s.now_minute_ms()), hover, open, s.show_message_metadata(), compact)
     });
     ui::wrap_bubble_row(face, status, footer.flatten(), over, moving_fold, definite_width)
 }
@@ -379,6 +379,7 @@ pub(super) fn footer_stamp<S: TimelineHost>(s: &S, t: &Transcript, id: &str) -> 
         crate::copied::is_copied(s, &copy_key(id)),
         s.user_actions_version(&t.session, id),
         s.user_menu_open_on(id),
+        s.show_message_metadata(),
     )
         .hash(&mut h);
     h.finish()
@@ -443,6 +444,21 @@ pub const REPLY_HOVER: &str = "reply-hover";
 
 /// The footer's "Model · 1s" (`text-part-meta`): 12/18 at weight 440 in `text-faint`.
 pub(super) const META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking(0.05);
+/// The height of the sent-time label under a message when Message details is on.
+pub(super) const SENT_TIME_H: f32 = 16.0;
+
+/// The sent time of a message in `format_sent`'s face ("Today, 6:03 AM", …).
+pub(super) fn sent_time_label(at: i64, now: i64) -> String {
+    ui::format_sent(at, now)
+}
+
+/// The faint sent-time row under a message when Message details is on.
+pub(super) fn sent_time_row(p: &Pal, at: i64, now: i64) -> El {
+    row()
+        .key("sent-time")
+        .h(SENT_TIME_H)
+        .child(text(sent_time_label(at, now)).key("t").font(META).color(p.faint))
+}
 
 fn is_non_empty_text(p: &Part) -> bool {
     matches!(p, Part::Text { text } if !text.is_blank())
@@ -553,7 +569,7 @@ pub(super) fn reply_meta<S: TimelineHost>(
         .duration
         .filter(|&(done, _)| done > 0)
         .map(|_| s.now_minute_ms());
-    ui::build_reply_meta(&facts, model_name, now_min, s.show_message_metadata())
+    ui::build_reply_meta(&facts, model_name, now_min)
 }
 
 /// The Sources experiment's chip for the turn ending at `index`, when the experiment is on.

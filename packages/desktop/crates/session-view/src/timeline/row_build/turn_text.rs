@@ -106,7 +106,16 @@ impl RowSpec {
         // An open drawing grows, but the canonical layout may shrink. Release Rune's
         // streaming height floor at the close, even before text.ended. The same live
         // tail GrowTrack keeps its velocity and the row's landing callback.
-        let row = self.wrap_text(s, max_w, pl, streaming, landing, col().w_full().pt(if shown_body.trim().is_empty() { 0.0 } else { pt }).child(md_el));
+        let mut inner = col().w_full().pt(if shown_body.trim().is_empty() { 0.0 } else { pt }).child(md_el);
+        // Message details: the step's sent time under settled text.
+        if !streaming && s.show_message_metadata() {
+            if let Message::Assistant(a) = &t.messages[mi] {
+                if let Some(at) = a.completed.get().or(Some(a.created)).filter(|&v| v > 0) {
+                    inner = inner.child(parts::sent_time_row(p, at, s.now_minute_ms()));
+                }
+            }
+        }
+        let row = self.wrap_text(s, max_w, pl, streaming, landing, inner);
         // Cards and diagrams keep their own edge.
         let row = if streaming && facts.trim > 0.0 && !facts.release_floor
             && !s.reduced_motion() && !s.software_decorative_reduced()
@@ -195,11 +204,23 @@ impl RowSpec {
             .then(|| (s.media_store().videos.version(), s.session_directory(&t.session)));
         let inline_media = (!streaming && s.transcript_media() && (body.may_have_inline_media() || s.reply_index(&t.session).is_some_and(|i| i.contains(t.messages[message].id()))))
             .then(|| crate::media::turn::text_media_stamp(s, t, message, ctx.media_cfg, ctx.detail));
+        let sent_time = (!streaming && !claiming && s.show_message_metadata())
+            .then(|| match &t.messages[message] {
+                Message::Assistant(a) => a
+                    .completed
+                    .get()
+                    .or(Some(a.created))
+                    .filter(|&v| v > 0)
+                    .map(|at| parts::sent_time_label(at, s.now_minute_ms())),
+                _ => None,
+            })
+            .flatten();
         let ver = (
             cx.base,
             (body_scan.hash, shown_len),
             [live, ui_on, claiming, footer, ctx.assistive && cfg!(not(target_arch = "wasm32"))],
             [pt.to_bits(), reveal.to_bits(), room.to_bits()],
+            sent_time,
             dw,
             has_fence.then(|| {
                 let hidden = s.diagrams().is_open()
