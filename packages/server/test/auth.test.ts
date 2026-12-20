@@ -15,6 +15,14 @@ test.each([undefined, "custom"])("accepts only the configured username (%s)", as
   expect(ServerAuth.authorized({ username: "wrong", password: Redacted.make("secret") }, config)).toBe(false)
 })
 
+test("a server with a custom username also accepts the desktop client's `opencode` username", () => {
+  const config = { password: Option.some("secret"), username: "wellington", ephemeral: false }
+  expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make("secret") }, config)).toBe(true)
+  expect(ServerAuth.authorized({ username: "wellington", password: Redacted.make("secret") }, config)).toBe(true)
+  expect(ServerAuth.authorized({ username: "opencode", password: Redacted.make("nope") }, config)).toBe(false)
+  expect(ServerAuth.authorized({ username: "wellington", password: Redacted.make("nope") }, config)).toBe(false)
+})
+
 test("session tokens do not expire, resist tampering, and are revoked by changing the password", () => {
   const config = { password: Option.some("secret"), username: "opencode", ephemeral: false }
   const now = Date.now()

@@ -43,10 +43,16 @@ export function required(config: Info) {
   return passwordOf(config) !== undefined
 }
 
+// The desktop client always signs in as `opencode`, so a server with a custom username still
+// accepts it: the password is the secret, and the username is only an identifier.
+function acceptedUsername(actual: string, expected: string) {
+  return actual === expected || actual === "opencode"
+}
+
 // Session tokens issued by pairing links are accepted anywhere the password is.
 export function authorized(credentials: DecodedCredentials, config: Info) {
   const expected = passwordOf(config)
-  if (expected === undefined || credentials.username !== config.username) return false
+  if (expected === undefined || !acceptedUsername(credentials.username, config.username)) return false
   const password = Redacted.value(credentials.password)
   return equalSecret(password, expected) || verifySession(password, config)
 }
