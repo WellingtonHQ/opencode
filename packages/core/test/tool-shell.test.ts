@@ -233,6 +233,18 @@ const subagentJoinCodeModeIt = testEffect(
 const subagentJoinCodeModeNoTimeoutIt = testEffect(
   shellLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "full_codemode,subagent_join"))),
 )
+// The stall sweep and threshold are shortened, so the test advances virtual minutes instead of real ones.
+const stallIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+      ),
+    ),
+  ),
+)
 // On the real process daemon (when its binary is compatible; otherwise this falls back to spawning).
 const daemonIt = testEffect(
   AppNodeBuilder.build(nodes, [...daemonReplacements, PluginSupervisor.node.replace(shellPluginSupervisor)]).pipe(
@@ -3008,6 +3020,36 @@ describe("ShellTool", () => {
               truncated: false,
             },
           })
+        }),
+      )
+    }),
+  )
+
+  stallIt.effect("wakes the session when a backgrounded command stops producing output", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-stall"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // The layer shortens the sweep and threshold; keep advancing the virtual clock until the notice lands.
+          const clock = Effect.forever(Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("1 minute"))))
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("has produced no output"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "stalled" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
         }),
       )
     }),
