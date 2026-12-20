@@ -21,6 +21,8 @@ import {
 import { TestClock } from "effect/testing"
 import { ToolFailure } from "@opencode/ai/effect"
 import { CodeMode, Tool } from "@opencode/codemode"
+import { ConfigExperimental } from "@opencode/schema/config/experimental"
+import { Document } from "@opencode/schema/config"
 import { Money } from "@opencode/schema/money"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -232,6 +234,54 @@ const subagentJoinCodeModeIt = testEffect(
 )
 const subagentJoinCodeModeNoTimeoutIt = testEffect(
   shellLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "full_codemode,subagent_join"))),
+)
+// The stall sweep and threshold are shortened, so the test advances virtual minutes instead of real ones.
+const stallIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+      ),
+    ),
+  ),
+)
+// The persistent input needs the subagent_join flag, which the sweep's persistent exemption must then respect.
+const stallPersistentIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall,subagent_join"),
+        Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+      ),
+    ),
+  ),
+)
+// The config threshold outranks the reference; this layer sets it to 100 ms and leaves the reference at 500 ms.
+const stallConfigEntries = [
+  Document.make({
+    type: "document",
+    info: {
+      experimental: new ConfigExperimental.Info({ shell_stall_timeout: Duration.millis(100) }),
+    },
+  }),
+]
+const stallConfigIt = testEffect(
+  AppNodeBuilder.build(nodes, [
+    ...replacements,
+    Config.node.replace(Config.testLayer(stallConfigEntries)),
+    PluginSupervisor.node.replace(shellPluginSupervisor),
+  ]).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+      ),
+    ),
+  ),
 )
 // On the real process daemon (when its binary is compatible; otherwise this falls back to spawning).
 const daemonIt = testEffect(
@@ -3008,6 +3058,99 @@ describe("ShellTool", () => {
               truncated: false,
             },
           })
+        }),
+      )
+    }),
+  )
+
+  stallIt.effect("wakes the session when a backgrounded command stops producing output", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-stall"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // The layer shortens the sweep and threshold; keep advancing the virtual clock until the notice lands.
+          const clock = Effect.forever(Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("1 minute"))))
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("has produced no output"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "stalled" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  stallPersistentIt.effect("never tells a persistent background command it has stalled", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const quiet = yield* Effect.race(
+            bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+              Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+              Stream.runHead,
+            ),
+            Effect.sleep("30 minutes").pipe(Effect.as("quiet" as const)),
+          ).pipe(Effect.forkScoped({ startImmediately: true }))
+          const settled = yield* executeTool(
+            registry,
+            call({ command: idleCommand, background: true, persistent: true }, "call-stall-persistent"),
+          )
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // A persistent shell is a daemon, so thirty virtual minutes of silence must produce no stall notice.
+          for (let i = 0; i < 30; i++) {
+            yield* Effect.promise(() => Bun.sleep(20))
+            yield* TestClock.adjust("1 minute")
+          }
+          // The sleep side wins the race if no synthetic event arrived within thirty virtual minutes.
+          expect(yield* Fiber.join(quiet)).toBe("quiet")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  stallConfigIt.effect("honors the shell_stall_timeout config over the default threshold", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-stall-config"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // 200 ms of virtual silence crosses the configured 100 ms threshold but not the reference's 500 ms.
+          const clock = Effect.forever(Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))))
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("has produced no output"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "stalled" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
         }),
       )
     }),
