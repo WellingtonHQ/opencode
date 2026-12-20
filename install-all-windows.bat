@@ -212,9 +212,9 @@ set "VERIFY_PS1=%TEMP%\opencode-verify-%RANDOM%-%RANDOM%.ps1"
 >> "%VERIFY_PS1%" echo if ($server.version -ne $env:OPENCODE_VERSION) { throw ('server version ' + $server.version + ' does not match ' + $env:OPENCODE_VERSION) }
 >> "%VERIFY_PS1%" echo if ($server.pid -ne $info.pid) { throw 'server process does not match the registration' }
 >> "%VERIFY_PS1%" echo $shell = Invoke-WebRequest -Uri $info.url -Headers $h -UseBasicParsing
->> "%VERIFY_PS1%" echo $m = [regex]::Match($shell.Content, '^<script[^^^>]*\bsrc="(/_assets/[^"]+\.js)"')
+>> "%VERIFY_PS1%" echo $m = [regex]::Match($shell.Content, '<script[^^^>]*\bsrc="([^"]+)"')
 >> "%VERIFY_PS1%" echo if (-not $m.Success) { throw 'web UI shell names no entry script' }
->> "%VERIFY_PS1%" echo $entry = Invoke-WebRequest -Uri ($info.url + $m.Groups[1].Value) -Headers $h -UseBasicParsing
+>> "%VERIFY_PS1%" echo $entry = Invoke-WebRequest -Uri ([uri]::new([uri]$info.url, $m.Groups[1].Value).AbsoluteUri) -Headers $h -UseBasicParsing
 >> "%VERIFY_PS1%" echo if ([int]$entry.Content.Length -eq 0) { throw 'web UI entry script is empty' }
 >> "%VERIFY_PS1%" echo Write-Output ('server ' + $server.version + ' at ' + $info.url + ' is serving the new web UI')
 powershell -NoProfile -ExecutionPolicy Bypass -File "%VERIFY_PS1%"
