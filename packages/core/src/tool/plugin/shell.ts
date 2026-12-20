@@ -436,7 +436,8 @@ const stallSweep = (
           text: stallText(info, silent),
           metadata: { source: "shell", shellID: info.id, state: "stalled", silentMinutes: Math.round(silent / 60_000) },
         })
-        .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+        // The synthetic result is a payload object, not void; mapping it away keeps the sweep's return type void.
+      .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
     }
     for (const id of [...baselines.keys()]) if (!seen.has(id)) baselines.delete(id)
   })
