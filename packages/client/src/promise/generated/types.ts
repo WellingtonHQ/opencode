@@ -3163,6 +3163,7 @@ export type ConfigEntry =
           subagent_join?: boolean
           codemode_repl?: boolean
           codemode_shell_timeout?: boolean
+          shell_stall?: boolean
           codemode_agents?: boolean
           machines?: boolean
           home_memory?: boolean
@@ -3187,6 +3188,7 @@ export type ConfigEntry =
             | { model?: ConfigModelShort | { providerID: string; model: string; variant?: string } }
           subagent_depth?: number
           location_idle_timeout?: string | false
+          shell_stall_timeout?: string
           machine_relays?: Array<string> | false
           policies?: Array<{
             action:
@@ -5512,6 +5514,18 @@ export type ExperimentalAutomationGetInput = { readonly automationID: string }
 
 export type ExperimentalAutomationGetOutput = { data: AutomationInfo }["data"]
 
+export type ExperimentalAutomationPauseInput = { readonly automationID: string }
+
+export type ExperimentalAutomationPauseOutput = { data: AutomationInfo }["data"]
+
+export type ExperimentalAutomationResumeInput = { readonly automationID: string }
+
+export type ExperimentalAutomationResumeOutput = { data: AutomationInfo }["data"]
+
+export type ExperimentalAutomationRunInput = { readonly automationID: string }
+
+export type ExperimentalAutomationRunOutput = { data: AutomationInfo }["data"]
+
 export type ExperimentalAutomationUpdateInput = {
   readonly automationID: string
   readonly id: string
@@ -5549,18 +5563,6 @@ export type ExperimentalAutomationUpdateInput = {
 }
 
 export type ExperimentalAutomationUpdateOutput = { data: AutomationInfo }["data"]
-
-export type ExperimentalAutomationPauseInput = { readonly automationID: string }
-
-export type ExperimentalAutomationPauseOutput = { data: AutomationInfo }["data"]
-
-export type ExperimentalAutomationResumeInput = { readonly automationID: string }
-
-export type ExperimentalAutomationResumeOutput = { data: AutomationInfo }["data"]
-
-export type ExperimentalAutomationRunInput = { readonly automationID: string }
-
-export type ExperimentalAutomationRunOutput = { data: AutomationInfo }["data"]
 
 export type ExperimentalAutomationDeleteInput = { readonly automationID: string }
 

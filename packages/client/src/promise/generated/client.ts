@@ -285,14 +285,14 @@ import type {
   ExperimentalAutomationListOutput,
   ExperimentalAutomationGetInput,
   ExperimentalAutomationGetOutput,
-  ExperimentalAutomationUpdateInput,
-  ExperimentalAutomationUpdateOutput,
   ExperimentalAutomationPauseInput,
   ExperimentalAutomationPauseOutput,
   ExperimentalAutomationResumeInput,
   ExperimentalAutomationResumeOutput,
   ExperimentalAutomationRunInput,
   ExperimentalAutomationRunOutput,
+  ExperimentalAutomationUpdateInput,
+  ExperimentalAutomationUpdateOutput,
   ExperimentalAutomationDeleteInput,
   ExperimentalAutomationDeleteOutput,
   ExperimentalArtifactsProvidersInput,
@@ -1897,26 +1897,6 @@ export function make(options: ClientOptions) {
             },
             requestOptions,
           ).then((value) => value.data),
-        update: (input: ExperimentalAutomationUpdateInput, requestOptions?: RequestOptions) =>
-          request<{ readonly data: ExperimentalAutomationUpdateOutput }>(
-            {
-              method: "POST",
-              path: `/api/experimental/automation/${encodeURIComponent(input.automationID)}/update`,
-              body: {
-                id: input["id"],
-                name: input["name"],
-                trigger: input["trigger"],
-                action: input["action"],
-                expires: input["expires"],
-                timeout: input["timeout"],
-                state: input["state"],
-              },
-              successStatus: 200,
-              declaredStatuses: [400, 401, 403, 404],
-              empty: false,
-            },
-            requestOptions,
-          ).then((value) => value.data),
         pause: (input: ExperimentalAutomationPauseInput, requestOptions?: RequestOptions) =>
           request<{ readonly data: ExperimentalAutomationPauseOutput }>(
             {
@@ -1944,6 +1924,26 @@ export function make(options: ClientOptions) {
             {
               method: "POST",
               path: `/api/experimental/automation/${encodeURIComponent(input.automationID)}/run`,
+              successStatus: 200,
+              declaredStatuses: [400, 401, 403, 404],
+              empty: false,
+            },
+            requestOptions,
+          ).then((value) => value.data),
+        update: (input: ExperimentalAutomationUpdateInput, requestOptions?: RequestOptions) =>
+          request<{ readonly data: ExperimentalAutomationUpdateOutput }>(
+            {
+              method: "POST",
+              path: `/api/experimental/automation/${encodeURIComponent(input.automationID)}/update`,
+              body: {
+                id: input["id"],
+                name: input["name"],
+                trigger: input["trigger"],
+                action: input["action"],
+                expires: input["expires"],
+                timeout: input["timeout"],
+                state: input["state"],
+              },
               successStatus: 200,
               declaredStatuses: [400, 401, 403, 404],
               empty: false,

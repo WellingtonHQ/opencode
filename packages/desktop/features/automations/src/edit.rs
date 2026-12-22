@@ -1,5 +1,5 @@
 //! Edit automation: the dialog's save machine and the changes it sends
-//! (`PATCH /api/experimental/automation/:id`, `Automation.Update`).
+//! (`POST /api/experimental/automation/:id/update`, `Automation.Update`).
 
 mod dialog;
 mod schedule;

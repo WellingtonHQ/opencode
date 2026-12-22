@@ -125,7 +125,7 @@ pub enum AutomationExpiry {
     At(String),
 }
 
-/// Changes for `PATCH /api/experimental/automation/:id` (`Automation.Update`); `None` keeps a field.
+/// Changes for `POST /api/experimental/automation/:id/update` (`Automation.Update`); `None` keeps a field.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AutomationUpdate {
     pub name: Option<String>,

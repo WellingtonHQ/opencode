@@ -1,7 +1,7 @@
 //! Experimental automation endpoints (`packages/app/src/automations/source.ts`,
 //! `packages/app/e2e/utils/mock-api.ts`):
-//! `GET /api/experimental/automation`, `POST /api/experimental/automation/:id/{pause,resume,run}`,
-//! `PATCH` and `DELETE /api/experimental/automation/:id`, and `GET /api/command?location[directory]=…`.
+//! `GET /api/experimental/automation`, `POST /api/experimental/automation/:id/{update,pause,resume,run}`,
+//! and `DELETE /api/experimental/automation/:id`, and `GET /api/command?location[directory]=…`.
 
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
@@ -33,7 +33,7 @@ fn automation_path(id: &str, suffix: &str) -> String {
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn prepare_automation_update(id: &str, update: &AutomationUpdate) -> (String, Value) {
-    (automation_path(id, ""), update.to_json())
+    (automation_path(id, "/update"), update.to_json())
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -120,11 +120,11 @@ impl Server {
         self.post_automation(id, "/run").await
     }
 
-    /// `PATCH /api/experimental/automation/:id` (`experimental.automation.update`): changes an
+    /// `POST /api/experimental/automation/:id/update` (`experimental.automation.update`): changes an
     /// automation in place, keeping its id, session and run count.
     pub async fn update_automation(&self, id: &str, update: &AutomationUpdate) -> Result<Option<AutomationInfo>, WireError> {
         let (path, body) = prepare_automation_update(id, update);
-        finish_automation(self.write_automation("PATCH", path, Some(body)).await)
+        finish_automation(self.write_automation("POST", path, Some(body)).await)
     }
 
     /// `DELETE /api/experimental/automation/:id` (`experimental.automation.delete`, 204).
