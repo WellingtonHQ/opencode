@@ -109,8 +109,6 @@ const input = (stall = false, persistent = false) => {
 
 export const Input = input()
 
-const PersistentInput = input(false, true)
-
 const CodeModeInput = Schema.Struct(Struct.omit(Input.fields, ["timeout", "background"]))
 
 const CodeModeTimeoutInput = Schema.Struct({
