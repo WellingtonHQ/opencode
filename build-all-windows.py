@@ -63,15 +63,29 @@ def fail(msg):
 
 def run(cmd, cwd=None, env=None, capture=False):
     """Run a command, streaming its output unless capture is set. A missing
-    executable comes back as exit code 127 instead of a traceback."""
-    try:
-        if capture:
-            r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
-            return r.returncode, (r.stdout or "").strip()
-        r = subprocess.run(cmd, cwd=cwd, env=env)
-        return r.returncode, ""
-    except FileNotFoundError:
-        return 127, ""
+    executable comes back as exit code 127 instead of a traceback. A
+    transient Access-denied at launch - typically an antivirus scanning the
+    exe - is retried a few times before failing."""
+    attempt = 0
+    while True:
+        try:
+            if capture:
+                r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+                return r.returncode, (r.stdout or "").strip()
+            r = subprocess.run(cmd, cwd=cwd, env=env)
+            return r.returncode, ""
+        except FileNotFoundError:
+            return 127, ""
+        except PermissionError:
+            attempt += 1
+            if attempt >= 4:
+                fail(
+                    f"access denied launching {cmd[0]}. An antivirus may be "
+                    f"scanning the file; wait a minute and re-run, or add the "
+                    f"folder to its exclusions."
+                )
+            log(f"access denied launching {cmd[0]} - retrying in 5s (attempt {attempt})")
+            time.sleep(5)
 
 
 def download(url, dest):
