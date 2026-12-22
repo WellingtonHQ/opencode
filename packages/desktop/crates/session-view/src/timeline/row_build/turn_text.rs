@@ -95,9 +95,12 @@ impl RowSpec {
         let landing = s.working_state().settling_owner_for(&t.session, &self.key, message, part)
             .or_else(|| streaming.then(|| s.row_owner(&t.session, &self.key, message, part)).flatten());
         let mut body_el = col().w_full().pt(if shown_body.trim().is_empty() { 0.0 } else { pt }).child(md_el);
-        // Message details: the step's sent time under settled text.
-        if !streaming && s.show_message_metadata() {
-            if let Message::Assistant(a) = &t.messages[mi] {
+        // Message details: the step's sent time, shown as soon as the step has a
+        // completion time. Not gated on the row's streaming state alone: the
+        // turn's last text row stays streaming while its growth settles, so a
+        // settled step's sent time would otherwise be withheld until that lands.
+        if let Message::Assistant(a) = &t.messages[mi] {
+            if (!streaming || a.completed.is_some()) && s.show_message_metadata() {
                 if let Some(at) = a.completed.get().or(Some(a.created)).filter(|&v| v > 0) {
                     body_el = body_el.child(parts::sent_time_row(p, at, s.now_minute_ms()));
                 }
@@ -182,17 +185,17 @@ impl RowSpec {
             .then(|| (s.media_store().videos.version(), s.session_directory(&t.session)));
         let inline_media = (!streaming && s.transcript_media() && (body.may_have_inline_media() || s.reply_index_contains(&t.session, t.messages[message].id())))
             .then(|| s.text_media_stamp(t, message, ctx.media_cfg, ctx.detail));
-        let sent_time = (!streaming && !claiming && s.show_message_metadata())
-            .then(|| match &t.messages[message] {
-                Message::Assistant(a) => a
-                    .completed
-                    .get()
-                    .or(Some(a.created))
-                    .filter(|&v| v > 0)
-                    .map(|at| parts::sent_time_label(at, s.now_minute_ms())),
-                _ => None,
-            })
-            .flatten();
+        // Show the sent time once the step has a completion time (matching
+        // text_row_shown): the turn's last row stays streaming while it settles.
+        let sent_time = match &t.messages[message] {
+            Message::Assistant(a) if (!streaming || a.completed.is_some()) && s.show_message_metadata() => a
+                .completed
+                .get()
+                .or(Some(a.created))
+                .filter(|&v| v > 0)
+                .map(|at| parts::sent_time_label(at, s.now_minute_ms())),
+            _ => None,
+        };
         let ver = (
             cx.base,
             (body_scan.hash, shown_len),
