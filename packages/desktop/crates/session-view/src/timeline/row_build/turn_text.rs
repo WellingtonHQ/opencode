@@ -326,6 +326,8 @@ mod ops {
         fn text_media_stamp(&self, t: &Transcript, message: usize, media_cfg: u64, detail: Detail) -> u64;
         fn diagrams(&self) -> &Diagrams;
         fn store_cache(&self, a: StoreTextArgs<'_>);
+        fn show_message_metadata(&self) -> bool;
+        fn now_minute_ms(&self) -> i64;
     }
 
     const _: Option<&dyn TurnTextOps> = None;
@@ -369,5 +371,7 @@ mod ops {
         fn store_cache(&self, a: StoreTextArgs<'_>) {
             super::super::super::stamp_cache::store(self, a.t, a.r, a.proj, a.ctx, a.write, a.ver_hash, a.dep_end, a.has_math, a.has_math, None, Box::new([]));
         }
+        fn show_message_metadata(&self) -> bool { <S as TimelineHost>::show_message_metadata(self) }
+        fn now_minute_ms(&self) -> i64 { <S as TimelineHost>::now_minute_ms(self) }
     }
 }

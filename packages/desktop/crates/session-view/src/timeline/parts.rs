@@ -309,6 +309,7 @@ mod ops {
         fn copy_prompt_button(&self, p: &Pal, session: &str, id: &str, body: &str, turn: Option<usize>) -> El;
         fn user_actions(&self, p: &Pal, session: &str, id: &str) -> Option<El>;
         fn now_minute_ms(&self) -> i64;
+        fn show_message_metadata(&self) -> bool;
     }
 
     const _: Option<&dyn BubbleLinkOps> = None;
@@ -372,6 +373,7 @@ mod ops {
         fn copy_prompt_button(&self, p: &Pal, session: &str, id: &str, body: &str, turn: Option<usize>) -> El { copy_prompt_button(self, p, session, id, body, turn) }
         fn user_actions(&self, p: &Pal, session: &str, id: &str) -> Option<El> { <S as TimelineHost>::user_actions(self, p, session, id) }
         fn now_minute_ms(&self) -> i64 { <S as TimelineHost>::now_minute_ms(self) }
+        fn show_message_metadata(&self) -> bool { <S as TimelineHost>::show_message_metadata(self) }
     }
 }
 
