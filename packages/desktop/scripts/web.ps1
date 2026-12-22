@@ -13,7 +13,7 @@
   Needs: rustup's wasm32-unknown-unknown target, wasm-bindgen-cli at the Cargo.lock version
   (cargo install wasm-bindgen-cli --version <v> --locked), Bun or Node.js 18+ for the build's steps
   (scripts/web-*.mjs; a CI runner has Node), optional Binaryen wasm-opt (on PATH, WASM_OPT, or
-  auto-downloaded into ~/.cache/binaryen on Linux x86_64) for the release -Oz size pass, and Bun
+  auto-downloaded into ~/.cache/binaryen on Linux and Windows x86_64) for the release -Oz size pass, and Bun
   for -Check and for the server.
 
 .EXAMPLE
@@ -489,16 +489,27 @@ if (-not $NoBuild) {
         (Get-Command wasm-opt -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
       }
       if (-not $wasmOpt) {
+        # Auto-download is scoped to the platforms with a pinned Binaryen release
+        # asset (Linux and Windows x86_64); elsewhere wasm-opt stays optional.
         $binaryenVersion = 'version_134.a'
-        $binaryenSha256 = '1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd'
+        $isX64 = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [System.Runtime.InteropServices.Architecture]::X64
+        if ($IsWindows -and $isX64) {
+          $binaryenAsset = "binaryen-$binaryenVersion-x86_64-windows.tar.gz"
+          $binaryenSha256 = 'ef0abc38c2ff255e767709ee8796597bfb728f3eb5715eed9041b6398ac7ed16'
+        } elseif ($IsLinux -and $isX64) {
+          $binaryenAsset = "binaryen-$binaryenVersion-x86_64-linux.tar.gz"
+          $binaryenSha256 = '1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd'
+        } else {
+          $binaryenAsset = $null
+        }
         $binaryenDir = Join-Path $HOME ".cache/binaryen/$binaryenVersion"
         $cachedWasmOpt = Join-Path $binaryenDir $(if ($IsWindows) { 'bin/wasm-opt.exe' } else { 'bin/wasm-opt' })
         if (Test-Path -LiteralPath $cachedWasmOpt -PathType Leaf) {
           $wasmOpt = (Get-Command $cachedWasmOpt -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
         }
-        if (-not $wasmOpt -and $IsLinux -and [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq [System.Runtime.InteropServices.Architecture]::X64) {
-          $binaryenUrl = "https://github.com/WebAssembly/binaryen/releases/download/$binaryenVersion/binaryen-$binaryenVersion-x86_64-linux.tar.gz"
-          $archive = Join-Path ([System.IO.Path]::GetTempPath()) "binaryen-$binaryenVersion-x86_64-linux.$PID.tar.gz"
+        if (-not $wasmOpt -and $binaryenAsset) {
+          $binaryenUrl = "https://github.com/WebAssembly/binaryen/releases/download/$binaryenVersion/$binaryenAsset"
+          $archive = Join-Path ([System.IO.Path]::GetTempPath()) "$binaryenAsset.$PID"
           $binaryenStage = "$binaryenDir.tmp.$PID"
           $prevProgress = $ProgressPreference
           try {
@@ -513,7 +524,7 @@ if (-not $NoBuild) {
             New-Item -ItemType Directory -Force $binaryenStage | Out-Null
             & tar -xzf $archive --strip-components=1 -C $binaryenStage
             if ($LASTEXITCODE) { throw "tar failed extracting Binaryen ($LASTEXITCODE)" }
-            if (-not (Test-Path -LiteralPath (Join-Path $binaryenStage 'bin/wasm-opt') -PathType Leaf)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $binaryenStage $(if ($IsWindows) { 'bin/wasm-opt.exe' } else { 'bin/wasm-opt' })) -PathType Leaf)) {
               throw "Binaryen $binaryenVersion archive did not contain bin/wasm-opt"
             }
             New-Item -ItemType Directory -Force (Split-Path $binaryenDir -Parent) | Out-Null
