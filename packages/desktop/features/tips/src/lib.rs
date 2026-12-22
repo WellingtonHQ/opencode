@@ -4,6 +4,9 @@
 //! was shown and closed is kept in `opencode.global.dat`'s `tips.queue`, in Desktop's shape, so
 //! a state seeded from Desktop carries it. Only a live window with a person at it shows them;
 //! host scenes can call [`force`] to show one at once.
+//!
+//! Paced tips are disabled in this fork: [`poll`] and [`on_focus`] are no-ops, so no tip is ever
+//! shown outside scene previews. The state machine is kept for [`force`] and for re-enabling.
 
 #![forbid(unsafe_code)]
 
@@ -18,7 +21,7 @@ use rune::Tx;
 use serde::Deserialize;
 
 pub use queue::Tip;
-use queue::{Effect, Event, History, Poll};
+use queue::{Effect, Event, History};
 
 const GLOBAL: &str = "opencode.global.dat";
 const KEY: &str = "tips.queue";
@@ -77,8 +80,6 @@ pub trait TipsHost: opencode_kernel::AppEnv {
 pub struct Tips {
     state: queue::State,
     history: RefCell<Option<(u64, History)>>,
-    last_input: Cell<Option<rune::time::Instant>>,
-    last_route: Cell<Option<TipRoute>>,
     route_cache: Cell<Option<(u64, TipRoute)>>,
 }
 
@@ -117,7 +118,8 @@ impl Tips {
 thread_local! {
     // All windows share storage. A write invalidates their cached history, without reading
     // or deserializing tips.queue on every frame of every window.
-    // This version is in-process; external writes to tips.queue are picked up on_focus.
+    // This version is in-process; external writes to tips.queue are picked up the next time a
+    // toast is handled (`dismissed`) or a tip is forced.
     static HISTORY_VERSION: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -193,84 +195,15 @@ fn apply(host: &mut dyn TipsHost, effects: Vec<Effect>) -> bool {
     changed
 }
 
-/// Each poll: what the pacing reads, from cached history, the window and the server.
-pub fn poll(host: &mut dyn TipsHost, _tx: &mut Tx) -> bool {
-    poll_with(host, false)
+/// Paced one-time tips are disabled in this fork: polls and focus changes never show a tip.
+/// `force` still shows one at once for scene previews.
+pub fn poll(_host: &mut dyn TipsHost, _tx: &mut Tx) -> bool {
+    false
 }
 
-/// The window's focus changed; gaining focus counts as user activity for a due tip.
-pub fn on_focus(host: &mut dyn TipsHost, focused: bool) -> bool {
-    if focused { host.tips_untracked().history.borrow_mut().take(); }
-    poll_with(host, focused)
-}
-
-fn poll_with(host: &mut dyn TipsHost, focused: bool) -> bool {
-    if !host.persists() {
-        return false;
-    }
-    let host_ref: &dyn TipsHost = host;
-    let tips = host_ref.tips_untracked();
-    let input = rune::last_input();
-    let had_input = tips.last_input.get() != input;
-    if had_input {
-        tips.last_input.set(input);
-    }
-    let route = host_ref.route_key();
-    let prev_route = tips.last_route.get();
-    let route_changed = prev_route.is_some_and(|prev| prev != route);
-    if prev_route != Some(route) {
-        tips.last_route.set(Some(route));
-    }
-    let acted = focused || had_input || route_changed;
-    if tips
-        .state
-        .is_idle(acted, || host_ref.clock(), || host_ref.is_connected())
-    {
-        return false;
-    }
-    let now = now_ms();
-    ensure_history(host_ref);
-    // `model.ts`: the first launch is remembered as soon as the state loads.
-    let first_seen_history = if let Some((_, history)) = &*tips.history.borrow()
-        && history.first_seen == 0
-    {
-        let mut history = history.clone();
-        history.first_seen = now;
-        Some(history)
-    } else {
-        None
-    };
-    if let Some(history) = first_seen_history {
-        save(host_ref, &history);
-    }
-    let clock = host_ref.clock();
-    let browse_installed = host_ref.browse_installed();
-    #[cfg(target_arch = "wasm32")]
-    let hex_installed = Some(false);
-    #[cfg(not(target_arch = "wasm32"))]
-    let hex_installed = HEX_INSTALLED.get().copied();
-    let touch = host_ref.is_touch_device();
-    let online = host_ref.is_connected();
-    let open = host_ref.is_window_open();
-    let tips = host.tips_mut();
-    let Some((_, history)) = tips.history.get_mut() else {
-        return false;
-    };
-    let effects = queue::step(
-        &mut tips.state,
-        Event::Polled(Poll {
-            clock,
-            now,
-            history,
-            browse_installed,
-            hex_installed,
-            touch,
-            online,
-            open,
-            acted,
-        }),
-    );
-    apply(host, effects)
+/// Paced one-time tips are disabled in this fork.
+pub fn on_focus(_host: &mut dyn TipsHost, _focused: bool) -> bool {
+    false
 }
 
 /// The person closed toast `toast` (`onDismiss`): its tip is done.
