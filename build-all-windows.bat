@@ -157,6 +157,53 @@ cd /d "%~dp0" || goto :fail
 call bun install --frozen-lockfile
 if errorlevel 1 goto :fail
 
+rem === Build the PTY daemon (embedded in the CLI) ============================
+rem The CLI embeds the opencode-pty daemon binary at build time
+rem (packages/cli/script/opencode-pty.ts). Without OPENCODE_PTY_BIN it embeds
+rem the @opencode/pty npm prebuild, so a daemon defect in that prebuild would
+rem survive every rebuild. Building the daemon from this repo's source keeps
+rem it in step with the CLI. Zig 0.16.0 is pinned by
+rem packages/process-daemon/README.md; like the bun pin above, use the system
+rem zig if it already matches, otherwise download the pinned release.
+set "ZIG_VERSION=0.16.0"
+set "ZIG_ARCH=x86_64"
+if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ZIG_ARCH=aarch64"
+set "SYS_ZIG_VERSION="
+for /f "delims=" %%v in ('zig version 2^>nul') do set "SYS_ZIG_VERSION=%%v"
+if "%SYS_ZIG_VERSION%"=="%ZIG_VERSION%" goto :have_zig
+set "ZIG_DIR=%LOCALAPPDATA%\opencode-build-tools\zig-%ZIG_VERSION%-windows-%BUN_ARCH%"
+if exist "%ZIG_DIR%\zig.exe" goto :check_zig
+if not exist "%ZIG_DIR%" mkdir "%ZIG_DIR%" || goto :fail
+set "ZIG_ZIP=%ZIG_DIR%.zip"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; Invoke-WebRequest -Uri 'https://ziglang.org/download/%ZIG_VERSION%/zig-%ZIG_ARCH%-windows-%ZIG_VERSION%.zip' -OutFile '%ZIG_ZIP%'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('%ZIG_ZIP%', '%ZIG_DIR%'); Move-Item -LiteralPath '%ZIG_DIR%\zig-%ZIG_ARCH%-windows-%ZIG_VERSION%\zig.exe' -Destination '%ZIG_DIR%\zig.exe' -Force; Remove-Item -LiteralPath '%ZIG_ZIP%'"
+if errorlevel 1 goto :fail
+:check_zig
+set "GOT_ZIG_VERSION="
+for /f "delims=" %%v in ('"%ZIG_DIR%\zig.exe" version 2^>nul') do set "GOT_ZIG_VERSION=%%v"
+if "%GOT_ZIG_VERSION%"=="%ZIG_VERSION%" goto :have_zig
+echo ERROR: %ZIG_DIR%\zig.exe reports version %GOT_ZIG_VERSION%, expected %ZIG_VERSION%.
+echo Delete that folder and re-run this script.
+goto :fail
+:have_zig
+if not "%SYS_ZIG_VERSION%"=="%ZIG_VERSION%" set "PATH=%ZIG_DIR%;%PATH%"
+set "OPENCODE_ZIG_CPU=baseline"
+set "PTY_DIST=%~dp0packages\process-daemon\target\release"
+cd /d "%~dp0packages\process-daemon" || goto :fail
+cargo build --release
+if errorlevel 1 goto :fail
+if not exist "%PTY_DIST%\opencode-pty.exe" (
+    echo ERROR: the daemon build did not produce %PTY_DIST%\opencode-pty.exe
+    goto :fail
+)
+set "OPENCODE_PTY_BIN=%PTY_DIST%\opencode-pty.exe"
+echo PTY daemon built: %OPENCODE_PTY_BIN%
+rem Records the daemon's sha256 so install-all-windows.bat can verify the
+rem embedding (the hash is stored inside the built CLI).
+set "PTY_SHA="
+for /f "delims=" %%h in ('powershell -NoProfile -Command "(Get-FileHash -LiteralPath '%PTY_DIST%\opencode-pty.exe' -Algorithm SHA256).Hash.ToLower()"') do set "PTY_SHA=%%h"
+if not exist "%LOCALAPPDATA%\opencode-build-tools" mkdir "%LOCALAPPDATA%\opencode-build-tools"
+> "%LOCALAPPDATA%\opencode-build-tools\opencode-pty.sha256" echo %PTY_SHA%
+
 rem === 1. Build the Rune web bundle (embedded in the CLI) ====================
 rem The CLI build embeds packages\desktop\target\web. web.ps1 builds the
 rem wasm32 bundle with the toolchain pinned by rust-toolchain.toml, runs

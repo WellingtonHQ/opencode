@@ -162,6 +162,34 @@ if errorlevel 1 (
     echo Add the directory to your PATH to run "opencode" from any terminal
 )
 
+rem Verify the CLI embedded the locally built PTY daemon: the build records
+rem the daemon's sha256, and the embedding stores that hash inside the CLI.
+rem No match means the @opencode/pty npm prebuild was embedded instead.
+set "PTY_SHA_FILE=%LOCALAPPDATA%\opencode-build-tools\opencode-pty.sha256"
+if exist "%PTY_SHA_FILE%" (
+    set "PTY_SHA="
+    for /f "delims=" %%h in ('type "%PTY_SHA_FILE%"') do set "PTY_SHA=%%h"
+    set "PTY_VERIFY_PS1=%TEMP%\opencode-pty-verify-%RANDOM%-%RANDOM%.ps1"
+    > "%PTY_VERIFY_PS1%" echo $bytes = [System.IO.File]::ReadAllBytes('%CLI_BIN%')
+    >> "%PTY_VERIFY_PS1%" echo $needle = [System.Text.Encoding]::UTF8.GetBytes('%PTY_SHA%')
+    >> "%PTY_VERIFY_PS1%" echo $n = $needle.Length
+    >> "%PTY_VERIFY_PS1%" echo $found = -1
+    >> "%PTY_VERIFY_PS1%" echo $idx = [Array]::IndexOf^($bytes, $needle[0]^)
+    >> "%PTY_VERIFY_PS1%" echo while ^($idx -ge 0^) { $ok = $true; for ^($j = 1; $j -lt $n; $j++^) { if ^($bytes[$idx + $j] -ne $needle[$j]^) { $ok = $false; break } }; if ^($ok^) { $found = $idx; break }; $idx = [Array]::IndexOf^($bytes, $needle[0], $idx + 1^) }
+    >> "%PTY_VERIFY_PS1%" echo if ^($found -lt 0^) { exit 1 }
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%PTY_VERIFY_PS1%"
+    set "PTY_VERIFY_ERROR=%errorlevel%"
+    del "%PTY_VERIFY_PS1%" >nul 2>nul
+    if not "%PTY_VERIFY_ERROR%"=="0" (
+        echo ERROR: the built CLI does not embed the locally built PTY daemon.
+        echo Re-run build-all-windows.bat with its daemon step and re-install.
+        goto :fail
+    )
+    echo PTY daemon embed verified
+) else (
+    echo WARNING: no recorded PTY daemon sha256; skipping the daemon embed check
+)
+
 rem === 2. Install the desktop app ============================================
 if not defined INSTALL_DESKTOP goto :skip_desktop
 echo.
@@ -266,6 +294,7 @@ goto :done
 del "%LOCK%" >nul 2>nul
 del "%STOP_PS1%" >nul 2>nul
 del "%WAKE_PS1%" >nul 2>nul
+del "%PTY_VERIFY_PS1%" >nul 2>nul
 endlocal
 exit /b 0
 
@@ -273,4 +302,5 @@ exit /b 0
 del "%LOCK%" >nul 2>nul
 del "%STOP_PS1%" >nul 2>nul
 del "%WAKE_PS1%" >nul 2>nul
+del "%PTY_VERIFY_PS1%" >nul 2>nul
 exit /b 1
