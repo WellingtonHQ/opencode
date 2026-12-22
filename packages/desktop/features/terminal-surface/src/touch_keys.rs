@@ -10,7 +10,6 @@
 use std::time::Duration;
 
 use opencode_ui::palette::Pal;
-use opencode_ui::style::INSTANT;
 use rune::machine::Effects;
 use rune::time::Instant;
 use rune::{El, TextStyle, Tx, el, row, text};
@@ -330,6 +329,17 @@ fn press_key(
 
 /// Horizontally scrollable `>= 44 pt` extra-key bar for the narrow mobile terminal view.
 pub fn bar<H: TerminalSurfaceHost + 'static>(s: &H, p: &Pal, wk: &str, tab_id: &str) -> El {
+    #[cfg(target_arch = "wasm32")]
+    {
+        crate::split_bridge::touch_keys_bar(s, p, wk, tab_id)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bar_impl(s, p, wk, tab_id)
+    }
+}
+
+pub(crate) fn bar_impl<H: TerminalSurfaceHost + 'static>(s: &H, p: &Pal, wk: &str, tab_id: &str) -> El {
     let latch = s.terminal().ctrl_latch;
     let keys = ITEMS.iter().fold(
         row()
@@ -393,7 +403,6 @@ fn key_pill_shell(p: &Pal, key: TouchKey) -> El {
         .border(if p.forced { 1.0 } else { 0.5 }, p.border)
         .hover(p.hover)
         .press(p.pressed)
-        .hover_motion(INSTANT, INSTANT)
         .preserve_focus_on_press(true)
         .child(text(key.display()).font(style).color(p.text))
 }
@@ -454,7 +463,6 @@ fn ctrl_pill_shell(p: &Pal, latch: CtrlLatch) -> El {
         .border(border_w, border_c)
         .hover(hover)
         .press(press)
-        .hover_motion(INSTANT, INSTANT)
         .preserve_focus_on_press(true)
         .child(text("Ctrl").font(KEY_LABEL).color(ink))
         .children(lock_dot)

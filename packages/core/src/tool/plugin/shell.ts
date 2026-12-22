@@ -17,7 +17,6 @@ import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { Environment } from "../../environment/index.js"
 import { Flag } from "../../flag.js"
-import { waitOffered } from "../wait-guidance.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
 import { Machine } from "../../machine/index.js"
@@ -40,6 +39,7 @@ const MAX_TIMEOUT_MS = 10 * 60 * 1_000
 // A Code Mode command's timeout stops it: there it never moves to the background.
 export const CODEMODE_TIMEOUT_MS = 10 * 60 * 1_000
 export const CODEMODE_MAX_TIMEOUT_MS = 2 * 60 * 60 * 1_000
+export const CODEMODE_MAX_BYTES = 1024 * 1024 // 1 MiB
 // How often the stall sweep looks at running commands, and how long a command can go without new output
 // before its session is woken about it. The experimental.shell_stall_timeout config outranks the threshold.
 export const StallSweep = Context.Reference<Duration.Input>("@opencode/ShellTool/StallSweep", {
@@ -51,23 +51,8 @@ export const StallThreshold = Context.Reference<Duration.Input>("@opencode/Shell
 // How long a call the user interrupted waits for its stopped command to exit before settling with the output so far.
 const INTERRUPT_WAIT = "500 millis"
 
-const BACKGROUND_INSTRUCTION =
+export const BACKGROUND_INSTRUCTION =
   "You will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes."
-
-/** What a backgrounded command's result tells the model, once `wait` can block on it. */
-export const backgroundInstruction = (wait: boolean) =>
-  wait
-    ? "You will be notified when the command finishes, with its output. Keep working on anything that doesn't depend on it, and call `wait` when you have nothing else to do. Don't poll, sleep, or re-read its output while waiting."
-    : BACKGROUND_INSTRUCTION
-
-/** The `background` input's description. It points at `wait` once it is offered, and mentions stall notices
- * only while the sweep is enabled: a build with the flag off never sends one, so it must not promise one. */
-export const backgroundParameter = (wait: boolean, stall = false) => {
-  const stallNotice = stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
-  return wait
-    ? `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call \`wait\` if you need the result before continuing.${stallNotice} Don't poll for completion.`
-    : `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${stallNotice} DO NOT poll for completion.`
-}
 const OS =
   process.platform === "darwin"
     ? "macOS"
@@ -102,7 +87,10 @@ const description = (shell?: string, codeMode = false, codeModeTimeout = false, 
 const withPersistent = <Fields extends Schema.Struct.Fields>(base: Schema.Struct<Fields>) =>
   Schema.Struct({ ...base.fields, ...ShellPersistent.inputFields })
 
-const input = (wait: boolean, persistent = false, stall = false) => {
+// The stall notice is only promised while the sweep is enabled: a build with the flag off never sends
+// one, so the description must not promise one.
+const input = (stall = false, persistent = false) => {
+  const stallNotice = stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
   const base = Schema.Struct({
     command: Schema.String.annotate({ description: "Shell command string to execute" }),
     workdir: Schema.optionalKey(Schema.String).annotate({
@@ -112,12 +100,16 @@ const input = (wait: boolean, persistent = false, stall = false) => {
     timeout: Schema.optionalKey(NonNegativeInt).annotate({
       description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
     }),
-    background: Schema.optionalKey(Schema.Boolean).annotate({ description: backgroundParameter(wait, stall) }),
+    background: Schema.optionalKey(Schema.Boolean).annotate({
+      description: `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${stallNotice} DO NOT poll for completion.`,
+    }),
   })
   return persistent ? withPersistent(base) : base
 }
 
-export const Input = input(false)
+export const Input = input()
+
+const PersistentInput = input(false, true)
 
 const CodeModeInput = Schema.Struct(Struct.omit(Input.fields, ["timeout", "background"]))
 
@@ -193,18 +185,18 @@ type Output = ReturnType<typeof ShellResult.output> & {
   pid?: number
 }
 
-const resultMessages = (output: Output, wait: boolean, timeout?: number) => {
-  const notice = output.status === "running" ? backgroundInstruction(wait) : ShellResult.notice(output, timeout)
+const resultMessages = (output: Output, timeout?: number) => {
+  const notice = output.status === "running" ? BACKGROUND_INSTRUCTION : ShellResult.notice(output, timeout)
   return [output.output || ShellResult.noOutput(output.exit), ...(notice ? [notice] : [])]
 }
 
-const toolResult = (output: Output, wait: boolean, timeout?: number) => {
+const toolResult = (output: Output, timeout?: number, structured = output) => {
   return {
     output: {
-      ...Struct.omit(output, ["exit", "status", "timeout"]),
-      exitCode: output.exit ?? null,
+      ...Struct.omit(structured, ["exit", "status", "timeout"]),
+      exitCode: structured.exit ?? null,
     },
-    content: resultMessages(output, wait, timeout).map((text) => ({
+    content: resultMessages(output, timeout).map((text) => ({
       type: "text" as const,
       text,
     })),
@@ -244,155 +236,6 @@ const stallText = (info: ShellSchema.Info, silentMs: number) => {
     `Read its output file at ${info.file} to see what it has printed so far, then decide: keep waiting, stop the command, or act on what it printed. If it is stuck, stop it and report the output so far instead of waiting for it.`,
   ].join("\n\n")
 }
-
-const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end - time.started) / 1_000
-
-const backgroundText = (info: ShellSchema.Info, timeout?: number) =>
-  [
-    `Command moved to the background (shell ID: ${info.id}).`,
-    ...(info.pid === undefined ? [] : [`PID: ${info.pid}`]),
-    `Output is streaming to: ${info.file}`,
-    ...(timeout === undefined
-      ? []
-      : [
-          "",
-          `The command did not finish within its timeout of ${timeout / 1_000} seconds and was moved to the background. Do not start another copy while it is running.`,
-        ]),
-  ].join("\n")
-
-const backgroundResult = (info: ShellSchema.Info, now: number, timeout?: number) => ({
-  output: backgroundText(info, timeout),
-  wallTimeSeconds: wallTimeSeconds(info.time, now),
-  shellID: info.id,
-  fullOutputPath: info.file,
-  ...(info.pid === undefined ? {} : { pid: info.pid }),
-  truncated: false,
-  status: "running" as const,
-})
-
-// Tells the session how a background command ended, once its job settles.
-const notify = Effect.fnUntraced(function* (
-  sessions: Pick<Session.Interface, "synthetic">,
-  jobs: Job.Interface,
-  input: {
-    readonly sessionID: SessionSchema.ID
-    readonly id: string
-    readonly shellID: string
-    readonly command: string
-    readonly settled: Deferred.Deferred<Output>
-    readonly worker?: boolean
-    readonly isClosed?: () => Effect.Effect<boolean>
-    readonly release: Effect.Effect<void>
-  },
-) {
-  const info = (yield* jobs.wait({ id: input.id })).info
-  if (!info || info.status === "running") return
-  // Worker teardown (`cancelSession`) cancels jobs without emitting cancel notices.
-  if (input.worker && info.status === "cancelled" && !(yield* jobs.isCancelled(input.id))) return
-  // Teardown or `wait` already returning this result inline skips the notice.
-  if (
-    CodeModeAgents.isStopping(input.sessionID) ||
-    (input.worker && !CodeModeAgents.isOpenWorker(input.sessionID)) ||
-    (input.isClosed !== undefined && (yield* input.isClosed())) ||
-    !(yield* jobs.deliver(input.id))
-  ) {
-    if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
-    return yield* input.release
-  }
-  const output = info.status === "completed" ? yield* Deferred.await(input.settled) : undefined
-  const text = output ? (info.output ?? "") : info.status === "error" ? (info.error ?? "Command failed") : "Cancelled"
-  // A session deleted while its command ran has no one left to tell.
-  yield* sessions
-    .synthetic({
-      ...(info.notificationID ? { id: info.notificationID } : {}),
-      sessionID: input.sessionID,
-      description: input.command,
-      ...(input.worker ? { resume: false } : {}),
-      ...ShellResult.notification({
-        jobID: input.id,
-        shellID: input.shellID,
-        command: input.command,
-        state: info.status,
-        text,
-        output,
-      }),
-    })
-    .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
-  if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
-  // The session has the result, so the shell no longer needs to outlive the exited cap.
-  yield* input.release
-})
-
-// Waits for the command to end and reads what it printed.
-const finished = Effect.fnUntraced(function* (shell: Shell.Interface, info: ShellSchema.Info) {
-  const result = yield* shell.result(info)
-  if (!result.capture) return yield* new Shell.NotFoundError({ id: info.id })
-  const completed = result.info.time.completed ?? (yield* Clock.currentTimeMillis)
-  return {
-    ...ShellResult.output(result),
-    status: "completed" as const,
-    wallTimeSeconds: wallTimeSeconds(result.info.time, completed),
-    ...(result.capture.truncated ? { fullOutputPath: result.info.file } : {}),
-  }
-})
-
-// The job that waits on a command for its call (or its session, once backgrounded).
-const startJob = Effect.fnUntraced(function* (
-  jobs: Job.Interface,
-  shell: Shell.Interface,
-  input: {
-    readonly sessionID: SessionSchema.ID
-    readonly info: ShellSchema.Info
-    readonly background?: boolean
-    readonly notificationID?: SessionMessage.ID
-    readonly timeout?: () => number
-  },
-) {
-  const info = input.info
-  const persistent = ShellPersistent.isMarked(info.metadata)
-  const settled = yield* Deferred.make<Output>()
-  const metadata = {
-    sessionID: input.sessionID,
-    shellID: info.id,
-    ...(persistent ? ShellPersistent.marked : {}),
-  }
-  // Once the job is gone nothing waits on the result, so the shell need not stay retained.
-  const releasing = shell.release(info.id).pipe(Effect.ignore)
-  const job = yield* jobs.start({
-    // CodeMode children share a tool-call ID, but each shell must own its job.
-    id: info.id,
-    type: name,
-    title: info.command,
-    metadata,
-    recovery: {
-      kind: "shell",
-      sessionID: input.sessionID,
-      shellID: info.id,
-      command: info.command,
-      ...(persistent ? ShellPersistent.marked : {}),
-    },
-    ...(input.notificationID ? { notificationID: input.notificationID } : {}),
-    background: input.background,
-    run: finished(shell, info).pipe(
-      Effect.tap((output) => Deferred.succeed(settled, output)),
-      Effect.map((output) => {
-        // A wait can claim the job before notify sends the same outcome to the inbox.
-        Object.assign(metadata, ShellResult.backgroundMetadata(output))
-        return resultMessages(output, false, input.timeout?.()).join("\n\n")
-      }),
-      // Interrupting the job (its registry closing) stops the command too, unless the server is handing this daemon
-      // command over: then it keeps running for the next server, which still needs its result.
-      Effect.onInterrupt(() =>
-        shell.handoffPrepared(info.id)
-          ? Effect.void
-          : shell.stop(info.id, "killed").pipe(Effect.ignore, Effect.andThen(releasing)),
-      ),
-    ),
-    // Cancelling the job stops the command, keeping it and its output file. Its retained flag goes with the result.
-    cancel: shell.stop(info.id, "killed").pipe(Effect.ignore, Effect.andThen(releasing)),
-  })
-  return { job, settled }
-})
 
 // Wakes the session that started a command when its output stops growing, so a silent command cannot run for
 // hours unnoticed. One notice per stall episode; new output resets it. Module-level, like the notify function,
@@ -442,8 +285,154 @@ const stallSweep = (
     for (const id of [...baselines.keys()]) if (!seen.has(id)) baselines.delete(id)
   })
 
+const wallTimeSeconds = (time: ShellSchema.Time, end: number) => Math.max(0, end - time.started) / 1_000
+
+const backgroundText = (info: ShellSchema.Info, timeout?: number) =>
+  [
+    `Command moved to the background (shell ID: ${info.id}).`,
+    ...(info.pid === undefined ? [] : [`PID: ${info.pid}`]),
+    `Output is streaming to: ${info.file}`,
+    ...(timeout === undefined
+      ? []
+      : [
+          "",
+          `The command did not finish within its timeout of ${timeout / 1_000} seconds and was moved to the background. Do not start another copy while it is running.`,
+        ]),
+  ].join("\n")
+
+const backgroundResult = (info: ShellSchema.Info, now: number, timeout?: number) => ({
+  output: backgroundText(info, timeout),
+  wallTimeSeconds: wallTimeSeconds(info.time, now),
+  shellID: info.id,
+  fullOutputPath: info.file,
+  ...(info.pid === undefined ? {} : { pid: info.pid }),
+  truncated: false,
+  status: "running" as const,
+})
+
+// Tells the session how a background command ended, once its job settles.
+const notify = Effect.fnUntraced(function* (
+  sessions: Pick<Session.Interface, "synthetic">,
+  jobs: Job.Interface,
+  input: {
+    readonly sessionID: SessionSchema.ID
+    readonly id: string
+    readonly shellID: string
+    readonly command: string
+    readonly settled: Deferred.Deferred<Output>
+    readonly worker?: boolean
+    readonly isClosed?: () => Effect.Effect<boolean>
+    readonly release: Effect.Effect<void>
+  },
+) {
+  const info = (yield* jobs.wait({ id: input.id })).info
+  if (!info || info.status === "running") return
+  // Worker teardown (`cancelSession`) cancels jobs without emitting cancel notices.
+  if (input.worker && info.status === "cancelled" && !(yield* jobs.isCancelled(input.id))) return
+  if (
+    CodeModeAgents.isStopping(input.sessionID) ||
+    (input.worker && !CodeModeAgents.isOpenWorker(input.sessionID)) ||
+    (input.isClosed !== undefined && (yield* input.isClosed()))
+  ) {
+    if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
+    return yield* input.release
+  }
+  const output = info.status === "completed" ? yield* Deferred.await(input.settled) : undefined
+  const text = output ? (info.output ?? "") : info.status === "error" ? (info.error ?? "Command failed") : "Cancelled"
+  // A session deleted while its command ran has no one left to tell.
+  yield* sessions
+    .synthetic({
+      ...(info.notificationID ? { id: info.notificationID } : {}),
+      sessionID: input.sessionID,
+      description: input.command,
+      ...(input.worker ? { resume: false } : {}),
+      ...ShellResult.notification({
+        jobID: input.id,
+        shellID: input.shellID,
+        command: input.command,
+        state: info.status,
+        text,
+        output,
+      }),
+    })
+    .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void))
+  if (info.notificationID) yield* jobs.completeBackground(info.notificationID)
+  // The session has the result, so the shell no longer needs to outlive the exited cap.
+  yield* input.release
+})
+
+// Waits for the command to end and reads what it printed.
+const finished = Effect.fnUntraced(function* (
+  shell: Shell.Interface,
+  info: ShellSchema.Info,
+  options?: Shell.ResultOptions,
+) {
+  const result = yield* shell.result(info, options)
+  if (!result.capture) return yield* new Shell.NotFoundError({ id: info.id })
+  const completed = result.info.time.completed ?? (yield* Clock.currentTimeMillis)
+  return {
+    ...ShellResult.output(result),
+    status: "completed" as const,
+    wallTimeSeconds: wallTimeSeconds(result.info.time, completed),
+    ...(result.capture.truncated ? { fullOutputPath: result.info.file } : {}),
+  }
+})
+
+// The job that waits on a command for its call (or its session, once backgrounded).
+const startJob = Effect.fnUntraced(function* (
+  jobs: Job.Interface,
+  shell: Shell.Interface,
+  input: {
+    readonly sessionID: SessionSchema.ID
+    readonly info: ShellSchema.Info
+    readonly background?: boolean
+    readonly notificationID?: SessionMessage.ID
+    readonly timeout?: () => number
+  },
+) {
+  const info = input.info
+  const persistent = ShellPersistent.isMarked(info.metadata)
+  const settled = yield* Deferred.make<Output>()
+  // Once the job is gone nothing waits on the result, so the shell need not stay retained.
+  const releasing = shell.release(info.id).pipe(Effect.ignore)
+  const job = yield* jobs.start({
+    // CodeMode children share a tool-call ID, but each shell must own its job.
+    id: info.id,
+    type: name,
+    title: info.command,
+    metadata: {
+      sessionID: input.sessionID,
+      shellID: info.id,
+      ...(persistent ? ShellPersistent.marked : {}),
+    },
+    recovery: {
+      kind: "shell",
+      sessionID: input.sessionID,
+      shellID: info.id,
+      command: info.command,
+      ...(persistent ? ShellPersistent.marked : {}),
+    },
+    ...(input.notificationID ? { notificationID: input.notificationID } : {}),
+    background: input.background,
+    run: finished(shell, info).pipe(
+      Effect.tap((output) => Deferred.succeed(settled, output)),
+      Effect.map((output) => resultMessages(output, input.timeout?.()).join("\n\n")),
+      // Interrupting the job (its registry closing) stops the command too, unless the server is handing this daemon
+      // command over: then it keeps running for the next server, which still needs its result.
+      Effect.onInterrupt(() =>
+        shell.handoffPrepared(info.id)
+          ? Effect.void
+          : shell.stop(info.id, "killed").pipe(Effect.ignore, Effect.andThen(releasing)),
+      ),
+    ),
+    // Cancelling the job stops the command, keeping it and its output file. Its retained flag goes with the result.
+    cancel: shell.stop(info.id, "killed").pipe(Effect.ignore, Effect.andThen(releasing)),
+  })
+  return { job, settled }
+})
+
 /** The tool result of a call whose command moved to the background. */
-export const backgroundToolResult = (info: ShellSchema.Info, wait: boolean) => {
+export const backgroundToolResult = (info: ShellSchema.Info) => {
   // Narrowed to what a backgrounded command reports, so it can be published as is.
   const metadata = {
     shellID: info.id,
@@ -452,7 +441,7 @@ export const backgroundToolResult = (info: ShellSchema.Info, wait: boolean) => {
     ...(info.pid === undefined ? {} : { pid: info.pid }),
   }
   return {
-    content: [backgroundText(info), backgroundInstruction(wait)].map((text) => ({
+    content: [backgroundText(info), BACKGROUND_INSTRUCTION].map((text) => ({
       type: "text" as const,
       text,
     })),
@@ -734,8 +723,8 @@ export const Plugin = {
                   ...(persistent ? ShellPersistent.marked : {}),
                 },
                 waited: timeoutBackgrounds,
-                // With full_codemode the call waits for the result, possibly in a later server after a restart.
-                ...(state.full_codemode.enabled ? { retain: true } : {}),
+                // Keep the finished shell until the call settles (across a restart or for a Code Mode re-read).
+                ...(state.full_codemode.enabled || context.codemode === true ? { retain: true } : {}),
                 toolCall: {
                   sessionID: context.sessionID,
                   assistantMessageID: context.messageID,
@@ -823,25 +812,41 @@ export const Plugin = {
       )
     }
 
+    type Settled = { readonly model: Output; readonly structured: Output }
+    const unexpanded = (model: Output): Settled => ({ model, structured: model })
+
+    // Keep model-facing content/metadata at the default ToolOutput cap, and only re-read up to CODEMODE_MAX_BYTES
+    // for the structured output returned to a Code Mode script when that snapshot was truncated.
+    const resolveOutput = (info: ShellSchema.Info, model: Output, codeMode: boolean): Effect.Effect<Settled> =>
+      (!codeMode || !model.truncated || ("timeout" in model && model.timeout)
+        ? Effect.succeed(model)
+        : finished(shell, info, { maxBytes: CODEMODE_MAX_BYTES, maxLines: null }).pipe(
+            Effect.orElseSucceed(() => model),
+          )
+      ).pipe(
+        Effect.map((structured) => ({ model, structured })),
+        Effect.ensuring(shell.release(info.id).pipe(Effect.ignore)),
+      )
+
     // Settles the call: in the process that started it through its job, or after a resume by its shell ID.
     const wait = (data: Data, context: Tool.Context) =>
       Effect.gen(function* () {
         const entry = running.get(data.shellID)
         const timeout = entry?.timeout ?? { value: data.timeout }
-        const output = yield* (entry === undefined ? reconnect(data, context) : settle(data, entry, context, timeout)).pipe(
-          Effect.ensuring(release(data.shellID)),
-        )
+        const settled = yield* (
+          entry === undefined ? reconnect(data, context) : settle(data, entry, context, timeout)
+        ).pipe(Effect.ensuring(release(data.shellID)))
         // A Code Mode or automation command its timeout stopped fails the call; the script may catch it.
-        if ((context.codemode === true || data.automation) && "timeout" in output && output.timeout)
+        if ((context.codemode === true || data.automation) && "timeout" in settled.model && settled.model.timeout)
           return yield* new ToolFailure({
             message: timedOut(
               data.command,
               timeout.value,
-              output,
+              settled.model,
               context.codemode === true && flags.current().codemode_shell_timeout.enabled,
             ),
           })
-        return toolResult(output, waitOffered(flags), timeout.value)
+        return toolResult(settled.model, timeout.value, settled.structured)
       }).pipe(
         // Shell spans, including the job that waits for a backgrounded command, name the call that started them.
         Effect.annotateSpans({
@@ -861,9 +866,8 @@ export const Plugin = {
         Effect.gen(function* () {
           const { info, stopped, started } = entry
           if (started === undefined) {
-            const output = yield* restore(finished(shell, info))
-            yield* shell.release(info.id).pipe(Effect.ignore)
-            return output
+            const model = yield* restore(finished(shell, info))
+            return yield* restore(resolveOutput(info, model, context.codemode === true))
           }
           const { job, settled } = started
           // Stopped while the command was starting: stop it now.
@@ -872,7 +876,7 @@ export const Plugin = {
           if (data.background) {
             yield* jobs.background(job.id)
             yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-            return backgroundResult(info, yield* Clock.currentTimeMillis)
+            return unexpanded(backgroundResult(info, yield* Clock.currentTimeMillis))
           }
 
           const waiting = jobs.block({ id: job.id, sessionID: context.sessionID })
@@ -907,15 +911,19 @@ export const Plugin = {
             const elapsed = "timedOut" in result ? finalTimeout.value : undefined
             finalTimeout.value = 0
             yield* notifyWhenDone(context.sessionID, job.id, info.id, info.command, settled)
-            return backgroundResult(info, yield* Clock.currentTimeMillis, elapsed)
+            return unexpanded(backgroundResult(info, yield* Clock.currentTimeMillis, elapsed))
           }
-          // The call reads the result now; its job no longer keeps the shell.
-          yield* shell.release(info.id).pipe(Effect.ignore)
-          if (result?.info.status === "error")
+          if (result?.info.status === "error") {
+            yield* shell.release(info.id).pipe(Effect.ignore)
             return yield* Effect.fail(new Error(result.info.error ?? "Command failed"))
-          if (result?.info.status === "cancelled") return yield* Effect.fail(new Error("Command cancelled"))
+          }
+          if (result?.info.status === "cancelled") {
+            yield* shell.release(info.id).pipe(Effect.ignore)
+            return yield* Effect.fail(new Error("Command cancelled"))
+          }
 
-          return yield* Deferred.await(settled)
+          const model = yield* Deferred.await(settled)
+          return yield* restore(resolveOutput(info, model, context.codemode === true))
         }),
       )
 
@@ -947,15 +955,14 @@ export const Plugin = {
             ...(pending ? { notificationID: pending.notificationID } : {}),
           })
         }
-        return backgroundResult(info, yield* Clock.currentTimeMillis)
+        return unexpanded(backgroundResult(info, yield* Clock.currentTimeMillis))
       }
-      const output = yield* finished(shell, info).pipe(
+      const model = yield* finished(shell, info).pipe(
         Effect.catchTag("Shell.NotFoundError", () =>
           Effect.fail(new ToolFailure({ message: `Shell command ${id} ended and its output is no longer available.` })),
         ),
       )
-      yield* shell.release(id).pipe(Effect.ignore)
-      return output
+      return yield* resolveOutput(info, model, context.codemode === true)
     })
 
     // A real interrupt stops the command, unless the server is handing its daemon over: then the command and its job
@@ -1003,7 +1010,6 @@ export const Plugin = {
       Effect.repeat(Schedule.spaced(yield* StallSweep)),
       Effect.forkScoped({ startImmediately: true }),
     )
-
     const runSync = Effect.runSyncWith(yield* Effect.context())
     yield* ctx.tool
       .transform((editor) => {
@@ -1032,7 +1038,7 @@ export const Plugin = {
               }
             : { codemode: false },
           description: description(shellName, false, false, join),
-          input: input(waitOffered(flags), join, state.shell_stall.enabled),
+          input: join ? input(state.shell_stall.enabled, true) : input(state.shell_stall.enabled),
           output: StructuredOutput,
           execute,
         })
