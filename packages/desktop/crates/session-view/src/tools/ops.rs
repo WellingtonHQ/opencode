@@ -138,7 +138,10 @@ pub(super) fn shows_body_inner(s: &dyn ToolsOps, cx: Ctx<'_>, c: &Call<'_>, afte
             let opens = s.mcp_expandable(cx.session, sum, name, sum.repeat_count());
             display_open(s, cx, c, opens)
         }
-        _ => false,
+        _ => {
+            let opens = !busy(c.status, cx.live) && output_len(c) > 0;
+            display_open(s, cx, c, opens)
+        }
     }
 }
 

@@ -416,8 +416,14 @@ fn generic_trigger(name: &str, sum: &opencode_kit::model::ToolSummary) -> Trigge
 }
 
 /// Any other tool, an MCP server's: "Called `tool`", the first of its description, query, URL,
-/// path, pattern or name, and up to three more of its plain inputs.
+/// path, pattern or name, and up to three more of its plain inputs. Open, what it returned,
+/// as text capped and scrolled like a console's.
 pub fn generic<S: TimelineHost>(s: &S, p: &Pal, cx: Ctx, c: &Call) -> El {
-    let d = Display::of(s, cx, c, false);
-    still(trigger(s, p, cx, c, d, generic_trigger(c.name, c.summary()), Press::None, None))
+    let opens = !busy(c.status, cx.live) && super::output_len(c) > 0;
+    let d = Display::of(s, cx, c, opens);
+    let t = generic_trigger(c.name, c.summary());
+    let press = if opens { Press::Toggle(super::key(c.id)) } else { Press::None };
+    disclosure(s, trigger(s, p, cx, c, d, t, press, None), d, || {
+        body(super::console::capped(super::console::output_view::<S>(p, cx.session, c.id, &output(c), false)), true, 4.0)
+    })
 }

@@ -595,8 +595,18 @@ fn tool_body_height(s: &dyn ops::HeightsOps, cx: Ctx<'_>, c: &Call<'_>, after_ch
         name if crate::turns::codemode::split_tool_namespace(name).is_some() => {
             custom_tool_body_height(c)
         }
-        _ => 0.0,
+        _ => generic_body_height(c),
     }
+}
+
+/// A generic tool's open output: text at the markdown line height, capped at the console's
+/// max height, so the row's planned height lands near what the capped scroll draws.
+fn generic_body_height(c: &Call) -> f32 {
+    if crate::tools::output_len(c) == 0 {
+        return 0.0;
+    }
+    let slice = crate::tools::output_prefix(c, 4096);
+    (slice.lines().take(11).count().max(1) as f32 * 22.4).min(crate::tools::CONSOLE_MAX_H)
 }
 
 #[inline(never)]
