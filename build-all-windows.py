@@ -220,6 +220,38 @@ def build_version():
     return "0.0.0-dev-" + time.strftime("%Y%m%d%H%M%S")
 
 
+STANDARD_CHANNELS = ("latest", "dev", "beta", "next")
+
+
+def cli_channel(cli_env):
+    """The channel the CLI build bakes in. Mirrors
+    packages/script/src/index.ts: the OPENCODE_CHANNEL env var wins, then a
+    non-preview OPENCODE_VERSION means "latest", then the current git branch
+    (sanitized), then "detached"."""
+    ch = cli_env.get("OPENCODE_CHANNEL")
+    if ch:
+        return ch
+    v = cli_env.get("OPENCODE_VERSION", "")
+    if v and not v.startswith("0.0.0-"):
+        return "latest"
+    branch = subprocess.run(
+        ["git", "branch", "--show-current"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    if not branch:
+        return "detached"
+    channel = re.sub(r"[^a-zA-Z0-9._-]", "-", branch)
+    return channel if re.match(r"^[a-zA-Z0-9]", channel) else f"branch-{channel}"
+
+
+def service_filename(channel):
+    """The registration file the channel's CLI writes. Mirrors
+    packages/cli/src/services/service-config.ts filename(): the standard
+    channels share service.json, any other channel gets service-<channel>.json."""
+    if channel in STANDARD_CHANNELS:
+        return "service.json"
+    return "service-" + re.sub(r"[^a-zA-Z0-9._-]", "-", channel) + ".json"
+
+
 def rust_doctor():
     """Ensure rustup has the toolchain pinned by rust-toolchain.toml and the
     wasm32-unknown-unknown target the web build needs."""
@@ -550,6 +582,23 @@ def main():
     desktop_env["OPENCODE_RUNE_VERSION"] = version
     desktop_env["OPENCODE_RUNE_BUILD_CHANNEL"] = "dev"
     desktop_env["OPENCODE_RUNE_CLI_BIN"] = str(cli_bin)
+    # The desktop app discovers the background service by a build-time
+    # filename (opencode-kit's option_env! OPENCODE_RUNE_SERVICE_FILE, default
+    # service.json). Point it at the registration the CLI actually writes
+    # (service-<channel>.json for non-standard channels), the same way
+    # nix/desktop.nix does for prod; without it the app never finds the
+    # service and retries starting its own every ~20s.
+    service_file = service_filename(cli_channel(cli_env))
+    desktop_env["OPENCODE_RUNE_SERVICE_FILE"] = service_file
+    log(f"Desktop service registration file: {service_file}")
+    # option_env! is not part of cargo's fingerprint, so a changed value would
+    # not recompile opencode-kit on a non-clean build. Clear the crate's
+    # fingerprints to force it.
+    for profile in ("debug", "release"):
+        fp = ROOT / "packages" / "desktop" / "target" / profile / ".fingerprint"
+        if fp.is_dir():
+            for d in fp.glob("opencode-kit-*"):
+                shutil.rmtree(d, ignore_errors=True)
     run_step(
         "Build and package the desktop",
         ["pwsh", "-NoProfile", "-File", str(ROOT / "packages" / "desktop" / "apps" / "installer" / "scripts" / "package.ps1"),
