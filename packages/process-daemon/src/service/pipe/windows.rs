@@ -15,6 +15,7 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::marker::PhantomData;
 use std::mem::{size_of, size_of_val};
+use std::thread;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
@@ -24,9 +25,10 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use windows_sys::Win32::Foundation::{
-    DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE,
-    ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_NOT_CONNECTED,
-    GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED,
+    ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HWND, LPARAM,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Globalization::{
     CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
@@ -49,10 +51,15 @@ use windows_sys::Win32::System::Pipes::{
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResetEvent, ResumeThread,
+    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, OpenProcess,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, ResetEvent, ResumeThread,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, SetEvent, TerminateProcess, UpdateProcThreadAttribute,
     WaitForMultipleObjects, WaitForSingleObject,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowThreadProcessId, GetWindowTextLengthW, GetWindowTextW, SetWindowPos,
+    SWP_HIDEWINDOW, SWP_NOMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
 use super::{DRAIN_AFTER_EXIT, Exit, OutputSink, exit_message, start_pipe};
@@ -218,7 +225,9 @@ fn spawn(
     job: Option<Job>,
     client: OwnedHandle,
 ) -> Result<Process> {
-    let created = create_process(request, &client)
+    let command = command_line(&request.program, &request.args)
+        .with_context(|| format!("failed to build the command line for {}", request.program))?;
+    let created = create_process(&command, request, &client)
         .with_context(|| format!("failed to spawn {}", request.program))?;
     // The daemon's copy of the child's write end: holding it open would keep
     // the pipe from ever breaking.
@@ -241,11 +250,16 @@ fn spawn(
     let (pid, process) = created
         .resume()
         .with_context(|| format!("failed to start {}", request.program))?;
+    let process = Arc::new(process);
+    // A child can allocate its own console after startup (PowerShell does so
+    // intermittently), which opens a visible window. Hide it for the child's
+    // lifetime.
+    hide_child_console(command, Arc::clone(&process), pid);
     Ok(Process {
         pid,
         state: Mutex::new(State {
             handles: Some(Handles {
-                process: Arc::new(process),
+                process,
                 job,
             }),
             killed: None,
@@ -295,7 +309,7 @@ impl Drop for Spawned {
     }
 }
 
-fn create_process(request: &CreatePipe, client: &OwnedHandle) -> io::Result<Spawned> {
+fn create_process(command: &[u16], request: &CreatePipe, client: &OwnedHandle) -> io::Result<Spawned> {
     let stdin = null_handle()?;
     // A child that closes one of stdout or stderr must still write to the
     // other, so stderr gets its own handle to the same pipe.
@@ -306,7 +320,6 @@ fn create_process(request: &CreatePipe, client: &OwnedHandle) -> io::Result<Spaw
         stderr.as_raw_handle(),
     ];
     let attributes = Attributes::new(&handles)?;
-    let mut command = command_line(&request.program, &request.args)?;
     let environment = environment_block(&request.env)?;
     let directory = wide(request.cwd.as_os_str())?;
     let mut startup = STARTUPINFOEXW::default();
@@ -319,11 +332,12 @@ fn create_process(request: &CreatePipe, client: &OwnedHandle) -> io::Result<Spaw
     let mut info = PROCESS_INFORMATION::default();
     // SAFETY: every buffer and handle stays live through the call. The child
     // gets no window and shares the output pipe through the handle list; it
-    // stays suspended until the caller has put it in its job.
+    // stays suspended until the caller has put it in its job. CreateProcessW
+    // does not modify the command line.
     let created = unsafe {
         CreateProcessW(
             null(),
-            command.as_mut_ptr(),
+            command.as_ptr().cast_mut(),
             null(),
             null(),
             1,
@@ -348,6 +362,119 @@ fn create_process(request: &CreatePipe, client: &OwnedHandle) -> io::Result<Spaw
             thread: OwnedHandle::from_raw_handle(info.hThread),
         }
     })
+}
+
+/// A console window's title is the full command line of the console's first
+/// process. A child that allocates its own console after startup (PowerShell
+/// does so intermittently) gets a visible window; hide it while the child
+/// runs.
+fn hide_child_console(command: Vec<u16>, process: Arc<OwnedHandle>, pid: u32) {
+    thread::spawn(move || {
+        let mut buffer = vec![0u16; 32 * 1024];
+        loop {
+            // SAFETY: the handle stays open through the wait.
+            if unsafe { WaitForSingleObject(process.as_raw_handle(), 500) } == WAIT_OBJECT_0 {
+                // The child is gone; its console, and this thread, go with it.
+                return;
+            }
+            hide_matching_windows(&command, &mut buffer, pid);
+        }
+    });
+}
+
+/// One scan: hide every window titled like the child's command line that is
+/// owned by `conhost.exe`.
+fn hide_matching_windows(command: &[u16], buffer: &mut [u16], child_pid: u32) {
+    for hwnd in collect_windows() {
+        let length = unsafe { GetWindowTextLengthW(hwnd) };
+        if length == 0 || (length as usize) > buffer.len() {
+            continue;
+        }
+        // SAFETY: the buffer fits the reported length plus one code unit.
+        let written = unsafe { GetWindowTextW(hwnd, buffer.as_mut_ptr(), length + 1) };
+        if written <= 0 {
+            continue;
+        }
+        if title_matches(command, &buffer[..written as usize]) && owned_by_conhost(hwnd, child_pid)
+        {
+            // SAFETY: hwnd is live for the call.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    HWND::default(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+                )
+            };
+        }
+    }
+}
+
+/// Whether a window title (the console's full command line) belongs to the
+/// child: an exact match, or a match of the first 96 code units, which reach
+/// into the `-Command` payload and are unique in practice.
+fn title_matches(command: &[u16], title: &[u16]) -> bool {
+    let command = &command[..command.len() - 1];
+    title == command || title.starts_with(&command[..command.len().min(96)])
+}
+
+/// The desktop's top-level windows, collected by `EnumWindows`.
+fn collect_windows() -> Vec<HWND> {
+    let mut windows = Vec::new();
+    // SAFETY: the callback only appends to `windows` while `EnumWindows` is in
+    // flight, and nothing else touches it then.
+    unsafe {
+        EnumWindows(Some(enum_windows_collect), windows.as_mut_ptr() as LPARAM)
+    };
+    windows
+}
+
+// SAFETY: `lparam` is the pointer to the `Vec<HWND>` the caller waits on.
+unsafe extern "system" fn enum_windows_collect(hwnd: HWND, lparam: LPARAM) -> i32 {
+    unsafe {
+        if GetWindowTextLengthW(hwnd) > 0 {
+            // The caller waits on this Vec while EnumWindows is in flight.
+            (lparam as *mut Vec<HWND>).as_mut().unwrap().push(hwnd);
+        }
+    }
+    1
+}
+
+/// Whether the window's process is `conhost.exe`. The console host is a
+/// system-spawned sibling of the child, never the child itself.
+fn owned_by_conhost(hwnd: HWND, child_pid: u32) -> bool {
+    let mut pid = 0u32;
+    // SAFETY: the out pointer is live through the call.
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    if pid == 0 || pid == child_pid {
+        return false;
+    }
+    // SAFETY: standard process-image query; the handle is closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return false;
+    }
+    let mut name = [0u16; 320];
+    let mut length = name.len() as u32;
+    let read =
+        unsafe { QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, name.as_mut_ptr(), &mut length) };
+    unsafe { CloseHandle(handle) };
+    if read == 0 {
+        return false;
+    }
+    let suffix: Vec<u16> = "\\conhost.exe".encode_utf16().collect();
+    let name = &name[..length as usize];
+    name.len() >= suffix.len()
+        && name[name.len() - suffix.len()..]
+            .iter()
+            .zip(suffix.iter())
+            .all(|(a, b)| {
+                let (a, b) = (*a, *b);
+                a == b || (a >= 'A' as u16 && a <= 'Z' as u16 && a + 32 == b)
+            })
 }
 
 /// Waits for the child to exit, then reports the exit code, or the signal the
@@ -1253,5 +1380,26 @@ mod tests {
 
         std::fs::remove_file(&gate.0).unwrap();
         assert!(matches!(wait_exit(&second.process).unwrap(), Exit::Code(3)));
+    }
+
+    #[test]
+    fn console_window_titles_match_the_child_command_line() {
+        let command =
+            command_line("pwsh.exe", &["-NoLogo".into(), "-Command".into(), "hello".into()])
+                .unwrap();
+        // The exact title a console window carries.
+        assert!(title_matches(&command, &command[..command.len() - 1]));
+        // A long payload still matches on its first 96 code units.
+        let long = {
+            let mut title = command[..command.len().min(96)].to_vec();
+            title.extend(std::iter::repeat_n(1, 200));
+            title
+        };
+        assert!(title_matches(&command, &long));
+        // A different command line, even a similar one, does not match.
+        let other = "C:\\other\\pwsh.exe -Command hello".encode_utf16().collect::<Vec<u16>>();
+        assert!(!title_matches(&command, &other));
+        // A bare shell name is not a command-line title.
+        assert!(!title_matches(&command, &"pwsh.exe".encode_utf16().collect::<Vec<u16>>()));
     }
 }
