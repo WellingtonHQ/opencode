@@ -321,9 +321,9 @@ pub(super) fn cache_bytes() -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
-/// When user message `id` was sent, as its menu names it (`message-content.tsx:313-336`): "Today,
-/// 6:03 AM" or "Yesterday, …" by the local calendar, then "Nov 7, 6:03 AM" this year, then
-/// "Nov 7, 2025, 6:03 AM". `now` is the app's clock (ms). Cached per `(sent minute, now minute,
+/// When user message `id` was sent, as its menu and the time under its bubble name it
+/// (`message-content.tsx:313-336`): "Nov 7, 6:03 AM" this year, "Nov 7, 2025, 6:03 AM" for
+/// other years. `now` is the app's clock (ms). Cached per `(sent minute, now minute,
 /// locale)` so a timeline build skips `rune::LocalTime::at` for prompts it already labelled.
 pub(super) fn sent_label(id: &str, now: i64) -> Option<String> {
     let ms = opencode_kit::mention::user_created(id)
@@ -350,26 +350,15 @@ pub(super) fn sent_label(id: &str, now: i64) -> Option<String> {
     )
 }
 
+/// When a message was sent, as a date and time: "Nov 7, 6:03 AM" this year,
+/// "Nov 7, 2025, 6:03 AM" for other years. No Today/Yesterday shortcuts. `now`
+/// is the app's clock (ms), used only to pick the year style.
 pub(super) fn format_sent(ms: i64, now: i64) -> String {
     use opencode_i18n::date::{self, Style};
     let (sent, today) = (
         crate::turn_errors::moment(rune::LocalTime::at(ms)),
         crate::turn_errors::moment(rune::LocalTime::at(now)),
     );
-    let days = today.days() - sent.days();
-    // Today and Yesterday as `RelativeTimeFormat` names them, capitalised.
-    if let Some(day) = date::relative_day(-days).filter(|_| days >= 0) {
-        let mut word = day.chars();
-        let first = word
-            .next()
-            .map(|c| c.to_uppercase().collect::<String>())
-            .unwrap_or_default();
-        return format!(
-            "{first}{}, {}",
-            word.as_str(),
-            date::format(Style::Time, sent)
-        );
-    }
     date::format(
         if sent.year == today.year {
             Style::MonthDayTime
@@ -509,6 +498,7 @@ pub(super) fn build_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
+    show_metadata: bool,
 ) -> Vec<(String, bool, Option<String>)> {
     let mut items = Vec::new();
     if let Some(m) = facts.model {
@@ -545,6 +535,13 @@ pub(super) fn build_reply_meta(
             false,
             None,
         ));
+    }
+    // Message details closes the label with the turn's sent time, so the turn's
+    // last text part keeps no sent-time row of its own.
+    if show_metadata {
+        if let Some((done, _)) = facts.duration.filter(|&(d, _)| d > 0) {
+            items.push((format_sent(done, now_min.unwrap_or(0) * 60_000), false, None));
+        }
     }
     items
 }

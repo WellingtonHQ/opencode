@@ -665,7 +665,16 @@ pub(super) fn estimate(
                         effective_wrap,
                     )?;
                     // Message details: the settled sent-time label under the text.
+                    // The turn's last text part keeps no row: its time rides in
+                    // the turn's footer.
                     let time = if s.show_message_metadata()
+                        && !super::super::parts::sent_time_in_footer(
+                            t,
+                            *message,
+                            *part,
+                            false,
+                            super::super::parts::footer_text(t, *message, *part),
+                        )
                         && a.completed.get().or(Some(a.created)).filter(|&v| v > 0).is_some()
                     {
                         super::super::parts::SENT_TIME_H

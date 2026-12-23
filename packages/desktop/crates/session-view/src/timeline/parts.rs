@@ -526,8 +526,8 @@ pub(super) fn footer_stamp<S: TimelineHost>(s: &S, t: &Transcript, id: &str) -> 
     h.finish()
 }
 
-/// When user message `id` was sent, as its menu and the time under its bubble name it: "Today,
-/// 6:03 AM", "Yesterday, …", "Nov 7, 6:03 AM", then "Nov 7, 2025, 6:03 AM". `now` is the app's
+/// When user message `id` was sent, as its menu and the time under its bubble name it:
+/// "Nov 7, 6:03 AM" this year, "Nov 7, 2025, 6:03 AM" for other years. `now` is the app's
 /// clock (ms); prompt row memos key on the label, so it turns over at midnight.
 pub fn sent_label(id: &str, now: i64) -> Option<String> {
     ui::sent_label(id, now)
@@ -606,7 +606,7 @@ pub(super) const META: TextStyle = TextStyle::new(12.0, 440.0).lh(18.0).tracking
 /// The height of the sent-time label under a message when Message details is on.
 pub(super) const SENT_TIME_H: f32 = 16.0;
 
-/// The sent time of a message in `format_sent`'s face ("Today, 6:03 AM", …).
+/// The sent time of a message in `format_sent`'s face ("Nov 7, 6:03 AM", …).
 pub(super) fn sent_time_label(at: i64, now: i64) -> String {
     ui::format_sent(at, now)
 }
@@ -665,6 +665,22 @@ pub(super) fn has_reply_hover(
     footer: bool,
 ) -> bool {
     footer || (!live && turn_footer_text(t, mi, part))
+}
+
+/// Whether the sent time of part `part` of message `mi` rides in the turn's footer
+/// (`reply_meta`) instead of its own sent-time row: the footer shows it when the part
+/// owns the turn's footer and the turn has a completion time.
+pub(super) fn sent_time_in_footer(
+    t: &Transcript,
+    mi: usize,
+    part: usize,
+    live: bool,
+    footer: bool,
+) -> bool {
+    let Some(Message::Assistant(a)) = t.messages.get(mi) else {
+        return false;
+    };
+    has_reply_hover(t, mi, part, live, footer) && a.completed.get().is_some_and(|v| v > 0)
 }
 
 /// The hover group part `part` of message `mi` shares with its turn's tail, a row of its own,
@@ -731,7 +747,7 @@ pub(super) fn reply_meta<S: TimelineHost>(
         .duration
         .filter(|&(done, _)| done > 0)
         .map(|_| s.now_minute_ms());
-    ui::build_reply_meta(&facts, model_name, now_min)
+    ui::build_reply_meta(&facts, model_name, now_min, s.show_message_metadata())
 }
 
 /// The Sources experiment's chip for the turn ending at `index`, when the experiment is on.

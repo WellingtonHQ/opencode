@@ -99,8 +99,13 @@ impl RowSpec {
         // completion time. Not gated on the row's streaming state alone: the
         // turn's last text row stays streaming while its growth settles, so a
         // settled step's sent time would otherwise be withheld until that lands.
+        // The turn's last text part keeps no row of its own: the turn's footer
+        // carries its sent time as the label's closing item.
         if let Message::Assistant(a) = &t.messages[mi] {
-            if (!streaming || a.completed.is_some()) && s.show_message_metadata() {
+            if (!streaming || a.completed.is_some())
+                && s.show_message_metadata()
+                && !parts::sent_time_in_footer(t, mi, part, live, footer)
+            {
                 if let Some(at) = a.completed.get().or(Some(a.created)).filter(|&v| v > 0) {
                     body_el = body_el.child(parts::sent_time_row(p, at, s.now_minute_ms()));
                 }
@@ -187,13 +192,16 @@ impl RowSpec {
             .then(|| s.text_media_stamp(t, message, ctx.media_cfg, ctx.detail));
         // Show the sent time once the step has a completion time (matching
         // text_row_shown): the turn's last row stays streaming while it settles.
+        // The turn's last text part keeps no row of its own: the turn's footer
+        // carries its sent time as the label's closing item.
         let sent_time = match &t.messages[message] {
-            Message::Assistant(a) if (!streaming || a.completed.is_some()) && s.show_message_metadata() => a
-                .completed
-                .get()
-                .or(Some(a.created))
-                .filter(|&v| v > 0)
-                .map(|at| parts::sent_time_label(at, s.now_minute_ms())),
+            Message::Assistant(a) if (!streaming || a.completed.is_some())
+                && s.show_message_metadata()
+                && !parts::sent_time_in_footer(t, message, part, live, footer) =>
+            {
+                a.completed.get().or(Some(a.created)).filter(|&v| v > 0)
+                    .map(|at| parts::sent_time_label(at, s.now_minute_ms()))
+            }
             _ => None,
         };
         let ver = (
