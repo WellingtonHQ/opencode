@@ -423,20 +423,25 @@ fn title_matches(command: &[u16], title: &[u16]) -> bool {
 
 /// The desktop's top-level windows, collected by `EnumWindows`.
 fn collect_windows() -> Vec<HWND> {
-    let mut windows = Vec::new();
+    let mut windows: Vec<HWND> = Vec::new();
     // SAFETY: the callback only appends to `windows` while `EnumWindows` is in
-    // flight, and nothing else touches it then.
+    // flight, and `windows` lives on this stack frame through the call.
     unsafe {
-        EnumWindows(Some(enum_windows_collect), windows.as_mut_ptr() as LPARAM)
+        EnumWindows(
+            Some(enum_windows_collect),
+            &mut windows as *mut Vec<HWND> as LPARAM,
+        )
     };
     windows
 }
 
-// SAFETY: `lparam` is the pointer to the `Vec<HWND>` the caller waits on.
+// SAFETY: `lparam` is a pointer to the `Vec<HWND>` the caller keeps alive
+// while `EnumWindows` is in flight.
 unsafe extern "system" fn enum_windows_collect(hwnd: HWND, lparam: LPARAM) -> i32 {
     unsafe {
         if GetWindowTextLengthW(hwnd) > 0 {
-            // The caller waits on this Vec while EnumWindows is in flight.
+            // SAFETY: lparam points at the caller's Vec, live through the
+            // EnumWindows call; only this thread touches it while it runs.
             (lparam as *mut Vec<HWND>).as_mut().unwrap().push(hwnd);
         }
     }
