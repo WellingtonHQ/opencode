@@ -123,13 +123,10 @@ rem the old version serving (or locks the CLI file) through the copy below.
 rem The desktop app can respawn the service a moment after a stop, so the
 rem stop runs several stop-and-wait passes and the copy below retries it:
 rem running this with the desktop app open is fine.
-set "STOP_PS1=%TEMP%\opencode-stop-service-%RANDOM%-%RANDOM%.ps1"
-> "%STOP_PS1%" echo $w = { Get-CimInstance Win32_Process ^| Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } ^| Select-Object -ExpandProperty ProcessId }
-rem The stop script must keep stdout machine-readable: for /f captures it into %SURVIVORS%, so human messages go to stderr.
->> "%STOP_PS1%" echo foreach ($i in 1..4) { $w.Invoke() ^| ForEach-Object { [Console]::Error.WriteLine('Stopping the running background service (pid ' + $_ + ').'); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 750 }
->> "%STOP_PS1%" echo $w.Invoke()
+rem The stop script must keep stdout machine-readable: for /f captures it into
+rem %SURVIVORS%, so human messages go to stderr.
 set "SURVIVORS="
-for /f "delims=" %%s in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%STOP_PS1%"') do set "SURVIVORS=%%s"
+for /f "delims=" %%s in ('powershell -NoProfile -ExecutionPolicy Bypass -Command "$w = { Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } | Select-Object -ExpandProperty ProcessId }; foreach ($i in 1..4) { $w.Invoke() | ForEach-Object { [Console]::Error.WriteLine('Stopping the running background service (pid ' + $_ + ').'); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 750 }; $w.Invoke()"') do set "SURVIVORS=%%s"
 if defined SURVIVORS (
     echo ERROR: a background service ^(pid %SURVIVORS%^) keeps respawning.
     echo Close the desktop app and re-run.
@@ -147,14 +144,13 @@ copy /y "%CLI_BIN%" "%USERPROFILE%\.opencode\bin\" >nul 2>&1
 if not errorlevel 1 goto :copy_done
 if %COPY_ATTEMPT% geq 3 goto :copy_fail
 echo The CLI file is locked ^(copy attempt %COPY_ATTEMPT%^); stopping the service and retrying.
-for /f "delims=" %%s in ('powershell -NoProfile -ExecutionPolicy Bypass -File "%STOP_PS1%"') do rem
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$w = { Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'opencode*' -and $_.CommandLine -like '*serve --service*' } | Select-Object -ExpandProperty ProcessId }; foreach ($i in 1..4) { $w.Invoke() | ForEach-Object { [Console]::Error.WriteLine('Stopping the running background service (pid ' + $_ + ').'); Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 750 }; $w.Invoke()" >nul
 goto :copy_cli
 :copy_fail
 echo ERROR: could not copy the CLI into %USERPROFILE%\.opencode\bin.
 echo A running process keeps locking the file. Close the desktop app and re-run.
 goto :fail
 :copy_done
-del "%STOP_PS1%" >nul 2>nul
 echo CLI installed: %USERPROFILE%\.opencode\bin\opencode.exe
 echo %PATH% | findstr /i "%USERPROFILE%\.opencode\bin" >nul
 if errorlevel 1 (
@@ -166,29 +162,28 @@ rem Verify the CLI embedded the locally built PTY daemon: the build records
 rem the daemon's sha256, and the embedding stores that hash inside the CLI.
 rem No match means the @opencode/pty npm prebuild was embedded instead.
 set "PTY_SHA_FILE=%LOCALAPPDATA%\opencode-build-tools\opencode-pty.sha256"
-if exist "%PTY_SHA_FILE%" (
-    set "PTY_SHA="
-    for /f "delims=" %%h in ('type "%PTY_SHA_FILE%"') do set "PTY_SHA=%%h"
-    set "PTY_VERIFY_PS1=%TEMP%\opencode-pty-verify-%RANDOM%-%RANDOM%.ps1"
-    > "%PTY_VERIFY_PS1%" echo $bytes = [System.IO.File]::ReadAllBytes('%CLI_BIN%')
-    >> "%PTY_VERIFY_PS1%" echo $needle = [System.Text.Encoding]::UTF8.GetBytes('%PTY_SHA%')
-    >> "%PTY_VERIFY_PS1%" echo $n = $needle.Length
-    >> "%PTY_VERIFY_PS1%" echo $found = -1
-    >> "%PTY_VERIFY_PS1%" echo $idx = [Array]::IndexOf^($bytes, $needle[0]^)
-    >> "%PTY_VERIFY_PS1%" echo while ^($idx -ge 0^) { $ok = $true; for ^($j = 1; $j -lt $n; $j++^) { if ^($bytes[$idx + $j] -ne $needle[$j]^) { $ok = $false; break } }; if ^($ok^) { $found = $idx; break }; $idx = [Array]::IndexOf^($bytes, $needle[0], $idx + 1^) }
-    >> "%PTY_VERIFY_PS1%" echo if ^($found -lt 0^) { exit 1 }
-    powershell -NoProfile -ExecutionPolicy Bypass -File "%PTY_VERIFY_PS1%"
-    set "PTY_VERIFY_ERROR=%errorlevel%"
-    del "%PTY_VERIFY_PS1%" >nul 2>nul
-    if not "%PTY_VERIFY_ERROR%"=="0" (
-        echo ERROR: the built CLI does not embed the locally built PTY daemon.
-        echo Re-run build-all-windows.bat with its daemon step and re-install.
-        goto :fail
-    )
-    echo PTY daemon embed verified
-) else (
+rem Flat lines on purpose: percent vars inside a parenthesized block expand
+rem at parse time, before the lines below run, so the errorlevel capture and
+rem the check only work outside a block.
+if not exist "%PTY_SHA_FILE%" (
     echo WARNING: no recorded PTY daemon sha256; skipping the daemon embed check
+    goto :pty_skip
 )
+set "PTY_SHA="
+for /f "delims=" %%h in ('type "%PTY_SHA_FILE%"') do set "PTY_SHA=%%h"
+rem ReadAllBytes can fail while antivirus has the large binary locked, so
+rem the read retries. The sha is ascii hex, so a string IndexOf over the
+rem ascii-decoded bytes is exact and fast. Progress goes to stdout (the
+rem install log).
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$bytes = $null; foreach ($a in 1..10) { try { $bytes = [IO.File]::ReadAllBytes($env:CLI_BIN); break } catch { Write-Output ('pty read attempt ' + $a + ' failed: ' + $_.Exception.Message); Start-Sleep -Milliseconds 3000 } }; if ($null -eq $bytes) { Write-Output 'pty verify: FAILED read (exit 2)'; exit 2 }; Write-Output ('pty verify: read ' + $bytes.Length + ' bytes'); $sha = $env:PTY_SHA; if ([string]::IsNullOrEmpty($sha)) { Write-Output 'pty verify: FAILED empty sha (exit 3)'; exit 3 }; $text = [Text.Encoding]::ASCII.GetString($bytes); $f = $text.IndexOf($sha, [StringComparison]::Ordinal); Write-Output ('pty verify: sha search done, found=' + $f); if ($f -lt 0) { Write-Output 'pty verify: FAILED not found (exit 1)'; exit 1 }"
+set "PTY_VERIFY_ERROR=%errorlevel%"
+if not "%PTY_VERIFY_ERROR%"=="0" (
+    echo ERROR: the built CLI does not embed the locally built PTY daemon.
+    echo Re-run build-all-windows.bat with its daemon step and re-install.
+    goto :fail
+)
+echo PTY daemon embed verified
+:pty_skip
 
 rem === 2. Install the desktop app ============================================
 if not defined INSTALL_DESKTOP goto :skip_desktop
@@ -227,29 +222,10 @@ rem Reads the registration file, checks it is on the expected port, authenticate
 rem against /api/info, checks the running version, and fetches the web UI shell
 rem plus its entry script. The credential is used only inside PowerShell and
 rem never printed.
-set "VERIFY_PS1=%TEMP%\opencode-verify-%RANDOM%-%RANDOM%.ps1"
-> "%VERIFY_PS1%" echo $ErrorActionPreference = 'Stop'
->> "%VERIFY_PS1%" echo $reg = Join-Path $env:USERPROFILE '.local\state\opencode\service.json'
->> "%VERIFY_PS1%" echo $info = Get-Content $reg -Raw ^| ConvertFrom-Json
->> "%VERIFY_PS1%" echo $expectedPort = $env:OPENCODE_SERVER_PORT
->> "%VERIFY_PS1%" echo if ($expectedPort -and ([uri]$info.url).Port -ne [int]$expectedPort) { throw ('server is on port ' + ([uri]$info.url).Port + ', expected ' + $expectedPort) }
->> "%VERIFY_PS1%" echo $cred = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($info.username + ':' + $info.password))
->> "%VERIFY_PS1%" echo $h = @{ Authorization = 'Basic ' + $cred }
->> "%VERIFY_PS1%" echo $api = Invoke-WebRequest -Uri ($info.url + '/api/info') -Headers $h -UseBasicParsing
->> "%VERIFY_PS1%" echo $server = $api.Content ^| ConvertFrom-Json
->> "%VERIFY_PS1%" echo if ($server.version -ne $env:OPENCODE_VERSION) { throw ('server version ' + $server.version + ' does not match ' + $env:OPENCODE_VERSION) }
->> "%VERIFY_PS1%" echo if ($server.pid -ne $info.pid) { throw 'server process does not match the registration' }
 rem The shell can lag the API for a moment right after a restart, so the
 rem fetch gets five passes.
->> "%VERIFY_PS1%" echo $m = $null
->> "%VERIFY_PS1%" echo foreach ($i in 1..5) { $shell = Invoke-WebRequest -Uri $info.url -Headers $h -UseBasicParsing; $m = [regex]::Match($shell.Content, '<script[^^^>]*\bsrc="([^"]+)"'); if ($m.Success) { break }; Start-Sleep -Milliseconds 1500 }
->> "%VERIFY_PS1%" echo if (-not $m.Success) { throw 'web UI shell names no entry script' }
->> "%VERIFY_PS1%" echo $entry = Invoke-WebRequest -Uri ([uri]::new([uri]$info.url, $m.Groups[1].Value).AbsoluteUri) -Headers $h -UseBasicParsing
->> "%VERIFY_PS1%" echo if ([int]$entry.Content.Length -eq 0) { throw 'web UI entry script is empty' }
->> "%VERIFY_PS1%" echo Write-Output ('server ' + $server.version + ' at ' + $info.url + ' is serving the new web UI')
-powershell -NoProfile -ExecutionPolicy Bypass -File "%VERIFY_PS1%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $reg = Join-Path $env:USERPROFILE '.local\state\opencode\service.json'; $info = Get-Content $reg -Raw | ConvertFrom-Json; $expectedPort = $env:OPENCODE_SERVER_PORT; if ($expectedPort -and ([uri]$info.url).Port -ne [int]$expectedPort) { throw ('server is on port ' + ([uri]$info.url).Port + ', expected ' + $expectedPort) }; $cred = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($info.username + ':' + $info.password)); $h = @{ Authorization = 'Basic ' + $cred }; $api = Invoke-WebRequest -Uri ($info.url + '/api/info') -Headers $h -UseBasicParsing; $server = $api.Content | ConvertFrom-Json; if ($server.version -ne $env:OPENCODE_VERSION) { throw ('server version ' + $server.version + ' does not match ' + $env:OPENCODE_VERSION) }; if ($server.pid -ne $info.pid) { throw 'server process does not match the registration' }; $m = $null; foreach ($i in 1..5) { $shell = Invoke-WebRequest -Uri $info.url -Headers $h -UseBasicParsing; $m = [regex]::Match($shell.Content, '<script[^>]*\bsrc=' + [char]34 + '([^' + [char]34 + ']+)' + [char]34); if ($m.Success) { break }; Start-Sleep -Milliseconds 1500 }; if (-not $m.Success) { throw 'web UI shell names no entry script' }; $entry = Invoke-WebRequest -Uri ([uri]::new([uri]$info.url, $m.Groups[1].Value).AbsoluteUri) -Headers $h -UseBasicParsing; if ([int]$entry.Content.Length -eq 0) { throw 'web UI entry script is empty' }; Write-Output ('server ' + $server.version + ' at ' + $info.url + ' is serving the new web UI')"
 set "VERIFY_ERROR=%errorlevel%"
-del "%VERIFY_PS1%" >nul 2>nul
 if not "%VERIFY_ERROR%"=="0" (
     echo ERROR: the server restarted but verification failed
     goto :fail
@@ -266,20 +242,8 @@ rem prompt wakes it to read this log and report. OPENCODE_SESSION_ID is in
 rem the environment only when an agent launched the install; without it this
 rem step is a no-op.
 if not defined OPENCODE_SESSION_ID goto :wake_done
-set "WAKE_PS1=%TEMP%\opencode-wake-%RANDOM%-%RANDOM%.ps1"
-> "%WAKE_PS1%" echo $ErrorActionPreference = 'Stop'
->> "%WAKE_PS1%" echo $reg = Join-Path $env:USERPROFILE '.local\state\opencode\service.json'
->> "%WAKE_PS1%" echo $info = Get-Content $reg -Raw ^| ConvertFrom-Json
->> "%WAKE_PS1%" echo $cred = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($info.username + ':' + $info.password))
->> "%WAKE_PS1%" echo $h = @{ Authorization = 'Basic ' + $cred }
->> "%WAKE_PS1%" echo $log = $env:TEMP + '\opencode\install-all.log'
->> "%WAKE_PS1%" echo $msg = 'The unattended desktop reinstall you launched has finished. Read the install log at ' + $log + ' and report whether the desktop install, the service restart, and the server verification succeeded.'
->> "%WAKE_PS1%" echo $body = @{ text = $msg } ^| ConvertTo-Json -Compress
->> "%WAKE_PS1%" echo Invoke-WebRequest -Uri ($info.url + '/api/session/' + $env:OPENCODE_SESSION_ID + '/prompt') -Method Post -Headers $h -Body $body -ContentType 'application/json' -UseBasicParsing ^| Out-Null
->> "%WAKE_PS1%" echo Write-Output ('wake prompt sent to session ' + $env:OPENCODE_SESSION_ID)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%WAKE_PS1%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $reg = Join-Path $env:USERPROFILE '.local\state\opencode\service.json'; $info = Get-Content $reg -Raw | ConvertFrom-Json; $cred = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($info.username + ':' + $info.password)); $h = @{ Authorization = 'Basic ' + $cred }; $log = $env:TEMP + '\opencode\install-all.log'; $msg = 'The unattended desktop reinstall you launched has finished. Read the install log at ' + $log + ' and report whether the desktop install, the service restart, and the server verification succeeded.'; $body = @{ text = $msg } | ConvertTo-Json -Compress; Invoke-WebRequest -Uri ($info.url + '/api/session/' + $env:OPENCODE_SESSION_ID + '/prompt') -Method Post -Headers $h -Body $body -ContentType 'application/json' -UseBasicParsing | Out-Null; Write-Output ('wake prompt sent to session ' + $env:OPENCODE_SESSION_ID)"
 set "WAKE_ERROR=%errorlevel%"
-del "%WAKE_PS1%" >nul 2>nul
 if not "%WAKE_ERROR%"=="0" (
     echo WARNING: could not send the wake prompt to session %OPENCODE_SESSION_ID%
 )
@@ -292,15 +256,9 @@ goto :done
 
 :done
 del "%LOCK%" >nul 2>nul
-del "%STOP_PS1%" >nul 2>nul
-del "%WAKE_PS1%" >nul 2>nul
-del "%PTY_VERIFY_PS1%" >nul 2>nul
 endlocal
 exit /b 0
 
 :fail
 del "%LOCK%" >nul 2>nul
-del "%STOP_PS1%" >nul 2>nul
-del "%WAKE_PS1%" >nul 2>nul
-del "%PTY_VERIFY_PS1%" >nul 2>nul
 exit /b 1

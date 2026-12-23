@@ -381,17 +381,25 @@ def repair_node_modules(root):
     if not blocked:
         return 0
 
-    log(f"=== Repairing {len(blocked)} of {total} node_modules symlinks through PowerShell ===")
+    if not shutil.which("pwsh"):
+        fail(
+            "pwsh (PowerShell 7) is required for symlink repair. Install it from "
+            "https://aka.ms/powershell and re-run."
+        )
+    log(f"=== Repairing {len(blocked)} of {total} node_modules symlinks through pwsh ===")
     tmp = tempfile.mkdtemp(prefix="opencode-symlink-repair-")
     try:
         manifest = Path(tmp) / "links.json"
         manifest.write_text(json.dumps(blocked), encoding="utf-8")
         ps1 = Path(tmp) / "repair.ps1"
         ps1.write_text(REPAIR_PS, encoding="utf-8")
-        code, _ = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), "-Manifest", str(manifest)])
+        # pwsh (PowerShell 7), not powershell (5.1): on this machine 5.1 lacks the
+        # symlink-creation privilege (needs elevation or Developer Mode), while
+        # pwsh creates the links fine.
+        code, _ = run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps1), "-Manifest", str(manifest)])
         if code != 0:
             fail(
-                "symlink repair failed. If PowerShell cannot create symbolic links, "
+                "symlink repair failed. If pwsh cannot create symbolic links, "
                 "enable Developer Mode (Settings > Privacy & security > For developers) "
                 "or run the build elevated, then re-run."
             )
@@ -400,13 +408,55 @@ def repair_node_modules(root):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def ensure_node_modules(env):
-    """Probe before install; repair if blocked. Called again after install,
-    because a fresh bun install creates its own (untrusted) symlinks."""
-    state = probe_node_modules(ROOT)
-    if state is False:
-        repair_node_modules(ROOT)
-    return state
+def workspace_link_pairs(root):
+    """Desired (link, target) pairs for linking each workspace package into the
+    root node_modules from its packages/<dir> directory."""
+    pkgs = root / "packages"
+    pairs = []
+    if not pkgs.is_dir():
+        return pairs
+    for d in sorted(pkgs.iterdir()):
+        pj = d / "package.json"
+        if not d.is_dir() or not pj.is_file():
+            continue
+        try:
+            name = json.loads(pj.read_text(encoding="utf-8")).get("name")
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not name:
+            continue
+        pairs.append((root / "node_modules" / name, d))
+    return pairs
+
+
+def clean_node_modules(root):
+    """Remove every node_modules directory so bun installs into a clean tree.
+    bun on Windows fails with EEXIST when it finds pre-existing workspace
+    symlinks, and it mismanages a partially repaired tree, so a clean install
+    is the reliable path."""
+    removed = 0
+    for nm in find_node_modules_dirs(root):
+        shutil.rmtree(nm, ignore_errors=True)
+        removed += 1
+    if removed:
+        log(f"removed {removed} node_modules directories")
+    return removed
+
+
+def fixup_workspace_links(root):
+    """Create the workspace symlinks bun did not create. bun on Windows leaves
+    some workspace packages unlinked in the root node_modules, so imports of
+    them fail to resolve."""
+    created = 0
+    for link, target in workspace_link_pairs(root):
+        if link.is_symlink() or link.exists():
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(target, link)
+        created += 1
+    if created:
+        log(f"created {created} missing workspace symlinks")
+    return created
 
 
 def run_step(name, cmd, cwd=None, env=None, repair_on_failure=False):
@@ -437,7 +487,7 @@ def main():
 
     rust_doctor()
     wasm_bindgen_doctor()
-    ensure_node_modules(env)
+    clean_node_modules(ROOT)
 
     run_step(
         "Install dependencies",
@@ -446,9 +496,11 @@ def main():
         repair_on_failure=True,
     )
     # A fresh install creates its own symlinks; make sure they are traversable
-    # before any step resolves packages through them.
+    # before any step resolves packages through them, and add the workspace
+    # links bun did not create.
     if probe_node_modules(ROOT) is False:
         repair_node_modules(ROOT)
+    fixup_workspace_links(ROOT)
 
     zig_exe = ensure_zig(env)
     env["OPENCODE_ZIG_CPU"] = "baseline"
@@ -478,6 +530,10 @@ def main():
     cli_bin = cli_dist / "bin" / "opencode.exe"
     cli_env = dict(env)
     cli_env["OPENCODE_TARGET"] = "windows-x64-baseline"
+    # Pin the CLI's baked-in version to this build's version; without it the
+    # CLI build falls back to OPENCODE_VERSION inherited from the environment
+    # (e.g. the running service), which would stamp a stale version.
+    cli_env["OPENCODE_VERSION"] = version
     run_step(
         "Build the CLI",
         [str(bun_exe), "run", "build", "--skip-install"],
