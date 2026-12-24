@@ -33,7 +33,12 @@ fn automation_path(id: &str, suffix: &str) -> String {
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn prepare_automation_update(id: &str, update: &AutomationUpdate) -> (String, Value) {
-    (automation_path(id, "/update"), update.to_json())
+    let mut body = update.to_json();
+    // The server's `Automation.UpdateInput` requires `id` in the body even though the path carries it.
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("id".into(), Value::String(id.to_owned()));
+    }
+    (automation_path(id, "/update"), body)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
