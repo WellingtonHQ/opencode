@@ -28,7 +28,8 @@ export function spawnServiceContender(
 ): ServiceContender {
   const child = spawn(command, args, {
     detached: true,
-    windowsHide: true,
+    // Bun maps windowsHide to CREATE_NEW_CONSOLE; inherit the parent console (the service's windowless one)
+    windowsHide: false,
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, ...appImageEnv, ...env },
   })

@@ -274,7 +274,8 @@ export const makeDaemonTransport = Effect.fn("PersistentPty.makeDaemonTransport"
         new Promise<ReturnType<typeof spawn>>((resolve, reject) => {
           const child = spawn(executable, ["daemon", "--runtime-dir", root, "--name", id], {
             detached: true,
-            windowsHide: true,
+            // Bun maps windowsHide to CREATE_NEW_CONSOLE; inherit the parent console (the service's windowless one)
+            windowsHide: false,
             stdio: "ignore",
           })
           child.once("spawn", () => {

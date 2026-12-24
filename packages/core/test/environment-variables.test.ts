@@ -169,7 +169,7 @@ describe("EnvironmentVariables", () => {
       expect(command.args[4]).toContain("UTF8Encoding")
       expect(command.args[4]).toContain("GetEnvironmentVariables($scope)")
       expect(command.args[4]).toContain("@('Machine', 'User')")
-      expect(command.options).toMatchObject({ stdin: "ignore", windowsHide: true })
+      expect(command.options).toMatchObject({ stdin: "ignore", windowsHide: false })
       expect(calls[0].options).toEqual({ timeout: "10 seconds", maxOutputBytes: 4 * 1024 * 1024, maxErrorBytes: 0 })
       expect(service.get("CLÉ_日本")).toBe("値 café 🌍")
     }),

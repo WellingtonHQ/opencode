@@ -102,7 +102,8 @@ export const readWindows = Effect.fn("EnvironmentVariables.readWindows")(
       ChildProcess.make(
         path.win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
         ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-        { extendEnv: true, stdin: "ignore", windowsHide: true },
+        // Bun maps windowsHide to CREATE_NEW_CONSOLE; inherit the parent console (the service's windowless one)
+        { extendEnv: true, stdin: "ignore", windowsHide: false },
       ),
       { timeout: "10 seconds", maxOutputBytes: 4 * 1024 * 1024, maxErrorBytes: 0 },
     )
