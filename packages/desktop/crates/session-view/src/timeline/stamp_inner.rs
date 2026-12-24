@@ -697,6 +697,7 @@ pub(super) trait SigHashOps: 'static {
     fn transcript_media(&self) -> bool;
     fn turn_media_stamp(&self, t: &Transcript, idx: usize, media_cfg: u64, detail: crate::detail::Detail) -> u64;
     fn knobs(&self) -> &rune_knobs::Knobs;
+    fn show_message_metadata(&self) -> bool;
 }
 
 const _: Option<&dyn SigHashOps> = None;
@@ -775,8 +776,9 @@ pub(super) fn turn_tail_ver_hash(s: &dyn SigHashOps, c: &TailHashCall<'_>) -> u6
         .then(|| reply.and_then(|i| s.sources_of(t, i)))
         .flatten();
     let favicons = (sources.is_some() && ctx.sources_icons).then(|| s.markdown_media_version());
+    // Message details keeps the footer's meta up without a hover, so track it then too.
     let meta = reply
-        .filter(|_| shown || interrupted || footer_vis)
+        .filter(|_| shown || interrupted || footer_vis || s.show_message_metadata())
         .map(|i| s.reply_meta_stamp(t, i));
     let copied = s.is_copied_prefixed("copy-", copy_id);
     let footer_ver = s.message_footer_version();

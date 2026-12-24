@@ -406,6 +406,8 @@ pub(super) struct TurnFooterFacts<'a> {
     pub(super) model: Option<&'a model::ModelRef>,
     pub(super) duration: Option<(i64, i64)>,
     pub(super) tps: Option<f64>,
+    /// The reply's sent time: its completion, else the turn's first step's creation (a live reply).
+    pub(super) sent: Option<i64>,
 }
 
 #[inline(never)]
@@ -447,11 +449,18 @@ pub(super) fn turn_footer_facts(t: &Transcript, message: usize) -> TurnFooterFac
         .rposition(|m| matches!(m, Message::Assistant(_)))
         .map_or(message, |n| message + n);
     let tps = t.tokens_per_second(last);
+    // The reply's sent time: its completion, else the turn's first step's
+    // creation (a live reply).
+    let sent = match &t.messages[message] {
+        Message::Assistant(a) => a.completed.get().or(first_step).filter(|&v| v > 0),
+        _ => None,
+    };
     TurnFooterFacts {
         narrow,
         model,
         duration,
         tps,
+        sent,
     }
 }
 
@@ -490,6 +499,7 @@ pub(super) fn hash_reply_meta(
         false.hash(&mut h);
     }
     facts.tps.map(f64::to_bits).hash(&mut h);
+    facts.sent.hash(&mut h);
     h.finish()
 }
 
@@ -536,11 +546,12 @@ pub(super) fn build_reply_meta(
             None,
         ));
     }
-    // Message details closes the label with the turn's sent time, so the turn's
-    // last text part keeps no sent-time row of its own.
+    // Message details closes the label with the turn's sent time (its completion,
+    // else the turn's first step's creation for a live reply), so the turn's last
+    // text part keeps no sent-time row of its own.
     if show_metadata {
-        if let Some((done, _)) = facts.duration.filter(|&(d, _)| d > 0) {
-            items.push((format_sent(done, now_min.unwrap_or(0) * 60_000), false, None));
+        if let Some(sent) = facts.sent {
+            items.push((format_sent(sent, now_min.unwrap_or(0) * 60_000), false, None));
         }
     }
     items

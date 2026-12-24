@@ -100,6 +100,7 @@ mod ops {
             crate::media::turn::turn_media_stamp(self, t, idx, media_cfg, detail)
         }
         fn knobs(&self) -> &Knobs { <S as TimelineHost>::knobs(self) }
+        fn show_message_metadata(&self) -> bool { <S as TimelineHost>::show_message_metadata(self) }
     }
 }
 
