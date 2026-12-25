@@ -22,7 +22,7 @@ use crate::TimelineHost;
 use crate::palette::Pal;
 use crate::run_state::{LiveActivity, TurnTailState};
 use crate::style::{INSTANT, UI};
-use crate::working::{Activity, COPY, Fades};
+use crate::working::{Activity, COPY, Fades, LANE};
 
 /// Aggregated assistant turn metrics passed to [`TimelineHost::message_footer`].
 #[derive(Clone, Debug, PartialEq)]
@@ -195,6 +195,9 @@ pub(super) struct Lane {
     pub words: &'static str,
     pub heading: Option<String>,
     pub retry: Option<(String, String)>,
+    /// The run's footer stands in (Message details up), so the status row rides below it and
+    /// the lane must grow by the footer's height.
+    pub footer_up: bool,
 }
 
 /// Whether `turns::fold_turn` projects a trailing live `Block::Thought` under `Placement::Separate`:
@@ -297,6 +300,7 @@ mod ops {
         fn reduced_motion(&self) -> bool;
         fn software_decorative_reduced(&self) -> bool;
         fn smooth_timeline(&self) -> bool;
+        fn show_message_metadata(&self) -> bool;
         fn turn_tail_extra(&self, p: &Pal, session: &str, turn: &str) -> Option<El>;
         fn status_row(&self, p: &Pal, args: StatusRowArgs<'_>) -> El;
         fn sources_of(&self, t: &Transcript, index: usize) -> Option<Chip>;
@@ -329,6 +333,7 @@ mod ops {
         fn reduced_motion(&self) -> bool { <S as TimelineHost>::reduced_motion(self) }
         fn software_decorative_reduced(&self) -> bool { <S as TimelineHost>::software_decorative_reduced(self) }
         fn smooth_timeline(&self) -> bool { <S as TimelineHost>::smooth_timeline(self) }
+        fn show_message_metadata(&self) -> bool { <S as TimelineHost>::show_message_metadata(self) }
         fn turn_tail_extra(&self, p: &Pal, session: &str, turn: &str) -> Option<El> {
             <S as TimelineHost>::turn_tail_extra(self, p, session, turn)
         }
@@ -389,7 +394,16 @@ fn lane_state_inner(
         f.note_track_owner(session);
         f.visible_mask(tk)
     });
-    Lane { state, working, thought_row, copy, mask, words, heading, retry }
+    // While the status row and the run's footer stand in together, they share the lane: grow it by
+    // the status lane's height so the bottom-anchored status row rides below the footer, not over
+    // it. The footer stands in when its fade is up, or on the static opacity path (a reduced render
+    // or a non-active session) when it is revealed: Copy landed, or Message details keeps it up.
+    let quiet = s.reduced_motion() || s.software_decorative_reduced();
+    let drawn = mask.map_or(working, |m| m[0]);
+    let footer_vis = mask.is_some_and(|m| m[2])
+        || ((quiet || mask.is_none()) && (copy || s.show_message_metadata()));
+    let footer_up = reply.is_some() && drawn && footer_vis;
+    Lane { state, working, thought_row, copy, mask, words, heading, retry, footer_up }
 }
 
 /// A nonblank trailing thought owns a measured Thought row, even when grouped.
@@ -476,6 +490,9 @@ fn turn_tail_inner(
     }
     let sources = reply.filter(|_| !interrupted).and_then(|i| s.sources_of(t, i));
     let (y, height) = geometry(t, reply, sources.is_some(), interrupted, detail.tail);
+    // While the run's footer stands in (Message details up), the status row rides below it:
+    // grow the lane by the footer's height so the two never overlap.
+    let height = if state.footer_up { height.max(y + COPY + LANE) } else { height };
     // Collapse layout height as soon as a live thought row takes over so `TurnTail` shrinks on the
     // same frame the incoming `th-` row grows instead of holding `height` during the `Working` exit
     // fade; `drawn` still keeps `status_pair` mounted until the fade settles.

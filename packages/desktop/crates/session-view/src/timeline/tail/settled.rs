@@ -10,7 +10,7 @@ use crate::TimelineHost;
 use crate::focus::FocusExt as _;
 use crate::palette::Pal;
 use crate::style::{INSTANT, interrupted_label};
-use crate::working::{COPY, COPY_AT, COPY_GLYPH};
+use crate::working::{COPY, COPY_AT, COPY_GLYPH, LANE};
 
 /// One lane, one footer, two sibling Live owners. Empty slots are inert but
 /// never leave the tree: Rune follows the node path *and* the Live source.
@@ -75,13 +75,17 @@ pub(in crate::timeline) fn sealed_row<S: TimelineHost>(
     let mask = sealing.map(|(f, key, _)| f.visible_mask(key));
     let shown = reply.is_some() && sealing.is_none_or(|(_, _, landed)| landed)
         && !s.line_hold().is_draining(&t.session, hover_id);
+    let drawn = sealing.is_some_and(|(f, key, _)| f.working.is_visible_for(key));
     let (y, height) = super::geometry(t, reply, sources.is_some(), interrupted, extra);
-    let h = if reply.is_none() { height } else { y + COPY };
+    // While the fading status row and the footer stand in together, the lane grows by the
+    // status lane's height so the status row rides below the footer, not over it.
+    let h = if reply.is_none() {
+        height
+    } else { y + COPY + if drawn && mask.is_some_and(|m| m[2]) { LANE } else { 0.0 } };
     let mut lane = rune::el().w_full().h(h).frame_motion(INSTANT).opacity_motion(INSTANT)
         .hover_group_shared(settled_hover(hover_id)).hover_group_focus();
-    if let Some((f, key, _)) = sealing {
+    if let Some((f, _, _)) = sealing {
         let activity = f.activity.borrow();
-        let drawn = f.working.is_visible_for(key);
         let hint = super::status_hint(s, p, &t.session, row_key, &activity);
         if drawn || hint.is_some() {
             lane = lane.child(super::status_row(s, p, &t.session, row_key, &activity, false, drawn, false, hint, false, Some(f)));
