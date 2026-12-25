@@ -22,6 +22,35 @@ Usage notes:
 - If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label
 - Never use this tool to yield the turn, pause, or keep the session open while waiting on background work (subagents, shell commands, jobs). If you have nothing to ask the user, end your response; you are resumed automatically when the background work finishes.`
 
+/**
+ * Phrases that mark a question whose only purpose is to yield the turn, keep the
+ * session open, or ask permission to end it, rather than to learn something from
+ * the user. A match rejects the question with an instruction to end the response.
+ * Kept high-precision on purpose: a legitimate question never says "end the turn",
+ * "keep the turn open", "placeholder", "yield", or "resume on wake".
+ */
+const YIELD_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bend (the|this|my) turn\b/i,
+  /\bkeep (the )?turn open\b/i,
+  /\byield(ing)?\b/i,
+  /\bplaceholder\b/i,
+  /\bresume on (the )?wake\b/i,
+]
+
+export const YIELD_MESSAGE =
+  "Do not use the question tool to yield the turn, keep the session open, or ask permission to end it. End your response now; the session is resumed automatically when the background work (or an install's wake prompt) finishes."
+
+const isYieldQuestion = (questions: ReadonlyArray<Question.Prompt>) =>
+  questions.some(
+    (question) =>
+      YIELD_PATTERNS.some(
+        (pattern) =>
+          pattern.test(question.question) ||
+          pattern.test(question.header) ||
+          question.options.some((option) => pattern.test(option.label) || pattern.test(option.description)),
+      ),
+  )
+
 export const Input = Schema.Struct({
   questions: Schema.Array(Question.Prompt).check(Schema.isNonEmpty()).annotate({ description: "Questions to ask" }),
 })
@@ -61,8 +90,10 @@ export const Plugin = {
           description,
           input: Input,
           output: Output,
-          execute: (input, context) =>
-            permission
+          execute: (input, context) => {
+            if (isYieldQuestion(input.questions))
+              return Effect.fail(new ToolFailure({ message: YIELD_MESSAGE }))
+            return permission
               .assert({
                 action: "question",
                 resources: ["*"],
@@ -110,7 +141,8 @@ export const Plugin = {
                     metadata: { answers: output.answers },
                   })
                 }),
-              ),
+              )
+          },
         }),
       )
       .pipe(Effect.orDie)

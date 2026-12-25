@@ -276,4 +276,38 @@ describe("QuestionTool", () => {
       expect(result).toMatchObject({ output: { output: '{"answers":[["Build"]]}' } })
     }),
   )
+
+  it.effect("rejects a yield or placeholder question without opening a form", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      const registry = yield* Tool.Service
+
+      expect(
+        yield* executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-question-yield",
+            name: QuestionTool.name,
+            input: {
+              questions: [
+                {
+                  question: "Install task re-armed. OK to end the turn?",
+                  header: "End turn",
+                  options: [{ label: "Yes, resume on wake (Recommended)", description: "End the turn now" }],
+                },
+              ],
+            },
+          },
+        }),
+      ).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: QuestionTool.YIELD_MESSAGE },
+      })
+      expect(capturedInput()).toBeUndefined()
+    }),
+  )
 })
