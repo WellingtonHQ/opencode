@@ -310,4 +310,73 @@ describe("QuestionTool", () => {
       expect(capturedInput()).toBeUndefined()
     }),
   )
+
+  it.effect("rejects a 'continue when ready' yield question without opening a form", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      const registry = yield* Tool.Service
+
+      expect(
+        yield* executeTool(registry, {
+          sessionID,
+          ...toolIdentity,
+          call: {
+            type: "tool-call",
+            id: "call-question-yield-continue",
+            name: QuestionTool.name,
+            input: {
+              questions: [
+                {
+                  question:
+                    "The 9B is being restored as the default. I have all the comparison data. I'll confirm it's up and deliver the final write-up. Nothing needs your input now.",
+                  header: "Status",
+                  options: [
+                    { label: "Continue when ready (Recommended)", description: "I'll confirm the 9B is loaded and deliver the final head-to-head." },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      ).toEqual({
+        status: "error",
+        error: { type: "tool.execution", message: QuestionTool.YIELD_MESSAGE },
+      })
+      expect(capturedInput()).toBeUndefined()
+    }),
+  )
+
+  it.effect("does not reject a legitimate question with distinct options", () =>
+    Effect.gen(function* () {
+      captured = undefined
+      reject = false
+      deny = false
+      const registry = yield* Tool.Service
+
+      yield* executeTool(registry, {
+        sessionID,
+        ...toolIdentity,
+        call: {
+          type: "tool-call",
+          id: "call-question-legit",
+          name: QuestionTool.name,
+          input: {
+            questions: [
+              {
+                question: "Which approach should I use for the cache?",
+                header: "Cache approach",
+                options: [
+                  { label: "In-memory", description: "Fast, loses data on restart" },
+                  { label: "Disk-backed", description: "Persistent, slower" },
+                ],
+              },
+            ],
+          },
+        },
+      })
+      expect(capturedInput()).toBeDefined()
+    }),
+  )
 })

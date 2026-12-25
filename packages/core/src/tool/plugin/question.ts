@@ -24,10 +24,11 @@ Usage notes:
 
 /**
  * Phrases that mark a question whose only purpose is to yield the turn, keep the
- * session open, or ask permission to end it, rather than to learn something from
- * the user. A match rejects the question with an instruction to end the response.
- * Kept high-precision on purpose: a legitimate question never says "end the turn",
- * "keep the turn open", "placeholder", "yield", or "resume on wake".
+ * session open, or ask permission to end it or to continue, rather than to learn
+ * something from the user. A match rejects the question with an instruction to
+ * end the response. Kept high-precision on purpose: a legitimate question never
+ * says "end the turn", "keep the turn open", "placeholder", "yield", "resume on
+ * wake", "continue when ready", or "nothing needs your input".
  */
 const YIELD_PATTERNS: ReadonlyArray<RegExp> = [
   /\bend (the|this|my) turn\b/i,
@@ -35,21 +36,29 @@ const YIELD_PATTERNS: ReadonlyArray<RegExp> = [
   /\byield(ing)?\b/i,
   /\bplaceholder\b/i,
   /\bresume on (the )?wake\b/i,
+  /\bcontinue when (i'?m )?ready\b/i,
+  /\bnothing (needs|is needed) (your|my) input\b/i,
+  /\bno input (is )?(needed|required|necessary)\b/i,
 ]
 
+/**
+ * An option label that is purely "permission to continue" — the agent is asking
+ * to keep going, not offering the user a choice between distinct options. When
+ * every explicit option is this, the question is a yield even if no phrase
+ * pattern matched. Legitimate yes/no questions have two distinct options, so
+ * this "every option" check does not catch them.
+ */
+const CONTINUE_OPTION = /\b(continue|go ahead|proceed|carry on|keep going)( when (i'?m )?ready)?\b/i
+
 export const YIELD_MESSAGE =
-  "Do not use the question tool to yield the turn, keep the session open, or ask permission to end it. End your response now; the session is resumed automatically when the background work (or an install's wake prompt) finishes."
+  "Do not use the question tool to yield the turn, keep the session open, or ask permission to end it or to continue. End your response now; the session is resumed automatically when the background work (or an install's wake prompt) finishes."
 
 const isYieldQuestion = (questions: ReadonlyArray<Question.Prompt>) =>
-  questions.some(
-    (question) =>
-      YIELD_PATTERNS.some(
-        (pattern) =>
-          pattern.test(question.question) ||
-          pattern.test(question.header) ||
-          question.options.some((option) => pattern.test(option.label) || pattern.test(option.description)),
-      ),
-  )
+  questions.some((question) => {
+    const fields = [question.question, question.header, ...question.options.flatMap((option) => [option.label, option.description])]
+    if (YIELD_PATTERNS.some((pattern) => fields.some((field) => pattern.test(field)))) return true
+    return question.options.length > 0 && question.options.every((option) => CONTINUE_OPTION.test(option.label))
+  })
 
 export const Input = Schema.Struct({
   questions: Schema.Array(Question.Prompt).check(Schema.isNonEmpty()).annotate({ description: "Questions to ask" }),
