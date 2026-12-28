@@ -58,6 +58,8 @@ interface Input {
   readonly recoverContinuation: boolean
   /** A tool whose successful call ends this turn without another model step. */
   readonly endsTurnTool?: string
+  /** Tools whose successful call ends this turn, independent of the final step and its allowed tool. */
+  readonly turnEnding?: ReadonlySet<string>
   /** Final step of the agent's step allowance: refuse other tool calls and end the turn. */
   readonly lastStep?: boolean
   /** The runner owns compaction policy; the attempt invokes it only before durable output. */
@@ -163,6 +165,7 @@ export const make = Effect.gen(function* () {
                 Effect.flatMap(toolOutput.truncate),
                 Effect.flatMap((outcome) => {
                   if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
+                  if (input.turnEnding?.has(event.name)) endsTurn = true
                   return publisher.toolExecution(event.id, event.name, outcome)
                 }),
                 Effect.catchTag("Tool.Error", (error) =>

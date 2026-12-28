@@ -350,6 +350,8 @@ const layer = Layer.effect(
           CodeModeAgents.sessionMarker(loaded.session.id, loaded.session.metadata)?.structured === true
             ? CodeModeAgents.OUTPUT_TOOL
             : undefined
+        // The wait tool ends the turn on success so the Session goes idle and its background work's result wakes it.
+        const turnEnding = (yield* flags.enabled("agent_wait")) ? new Set(["wait"]) : new Set<string>()
         const transcript = SessionModelRequest.baseTranscript({
           agent: loaded.agent.info,
           model: loaded.model,
@@ -408,6 +410,7 @@ const layer = Layer.effect(
               executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
+            ...(turnEnding.size === 0 ? {} : { turnEnding }),
             ...(stepLimitReached ? { lastStep: true } : {}),
             retryAttempt,
             retry: (cause, error, proposed) =>

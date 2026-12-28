@@ -30,6 +30,8 @@ export const registry = {
     "Wake the session that started a running shell command when its output stops growing, so the agent can act on a stalled command instead of letting it run silently (default 20 minutes, set the threshold with experimental.shell_stall_timeout).",
   codemode_agents:
     "Let Code Mode scripts start subagents with agent() and make single model calls with llm(), each optionally returning a value checked against a schema, so one script can fan work out, verify it and combine the results.",
+  agent_wait:
+    "Offer the wait tool: a named way to end your turn while background work you started is still running, so you are woken automatically with its result instead of polling. Fails when nothing is running.",
   machines: "Let a tool path name a machine, as in gpu:/work/train.py, and act on that machine's files and processes.",
   home_memory:
     "Give sessions a shared global memory/, docs/ and scripts/ workspace the agent can use freely, tidied by a daily maintenance session that reads recent conversations across projects.",
