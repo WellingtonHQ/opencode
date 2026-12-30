@@ -3388,6 +3388,27 @@ describe("ShellTool", () => {
     }),
   )
 
+  watchIt.effect("refuses to arm a second progress check for the same shell", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-dup-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          const first = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-dup-1"))
+          expect(first.status).toBe("completed")
+          const second = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-dup-2"))
+          expect(second.status).toBe("error")
+          expect(JSON.stringify(second.error)).toContain("already watching")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
   watchIt.effect("refuses to arm a progress check the session's shell rules deny", () =>
     withTempDir((tmp) => {
       reset()

@@ -1310,6 +1310,11 @@ export const Plugin = {
         const sessionID = target.metadata.sessionID
         if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID))
           return yield* Effect.fail(new ToolFailure({ message: `Shell command ${input.shellID} has no session to tell.` }))
+        // One watcher per shell: a second would overwrite the slot while the first loop keeps ticking.
+        if (watchers.has(target.id))
+          return yield* Effect.fail(
+            new ToolFailure({ message: `A progress check is already watching shell command ${target.id}.` }),
+          )
         yield* permission.assert({
           action: "watch",
           resources: [target.id],
