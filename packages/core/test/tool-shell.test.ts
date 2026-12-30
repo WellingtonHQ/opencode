@@ -3672,6 +3672,10 @@ describe("ShellTool", () => {
           )
           expect(armed.status).toBe("completed")
           expect(armed.output).toContain("progress: step one")
+          // The first tick runs a full interval after arming, so advance the virtual clock to reach it.
+          yield* Effect.forever(Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis")))).pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const first = yield* Fiber.join(admitted)
           expect(first.valueOrUndefined?.data.item.payload).toMatchObject({
             text: expect.stringContaining("reports progress: step two"),

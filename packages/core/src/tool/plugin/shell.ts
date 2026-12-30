@@ -1365,9 +1365,10 @@ export const Plugin = {
     const watchLoop = (watcher: Watcher, interval: number) =>
       Effect.gen(function* () {
         while (true) {
+          // Arming already ran the check and reported its state, so the loop waits a full interval before ticking again.
+          yield* Effect.sleep(interval)
           yield* watchTick(watcher)
           if (!watchers.has(watcher.shellID)) return
-          yield* Effect.sleep(interval)
         }
       }).pipe(Effect.ensuring(Effect.sync(() => watchers.delete(watcher.shellID))))
 
