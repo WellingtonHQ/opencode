@@ -3372,6 +3372,22 @@ describe("ShellTool", () => {
     }),
   )
 
+  watchIt.effect("fails with a clear error for a malformed shell ID", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const failed = yield* executeTool(
+            registry,
+            watchCall({ shellID: "not-a-shell-id", check: "echo ok" }, "call-watch-bad-id"),
+          )
+          expect(failed.status).toBe("error")
+          expect(JSON.stringify(failed.error)).toContain("Invalid shell ID")
+        }),
+      )
+    }),
+  )
+
   watchIt.effect("refuses to arm a progress check the session's shell rules deny", () =>
     withTempDir((tmp) => {
       reset()

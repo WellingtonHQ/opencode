@@ -1295,7 +1295,10 @@ export const Plugin = {
       Effect.gen(function* () {
         if (!(yield* flags.enabled("shell_stall")))
           return yield* Effect.fail(new ToolFailure({ message: "Progress checking is disabled while the shell_stall flag is off." }))
-        const target = yield* shell.get(ID.make(input.shellID)).pipe(
+        // Validated before `ID.make`, which throws on a malformed value: a bad model input is a ToolFailure, not a defect.
+        if (!Schema.is(ID)(input.shellID))
+          return yield* Effect.fail(new ToolFailure({ message: `Invalid shell ID: ${input.shellID}.` }))
+        const target = yield* shell.get(input.shellID).pipe(
           Effect.catchTag("Shell.NotFoundError", () =>
             Effect.fail(new ToolFailure({ message: `No shell command ${input.shellID} is known to this server.` })),
           ),
