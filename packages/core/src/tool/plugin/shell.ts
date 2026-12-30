@@ -1161,6 +1161,7 @@ export const Plugin = {
       readonly check: string
       // The requester fields the check's permission asserts use on every tick; a tick has no tool context of its own.
       readonly invocation: Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
+      lastState: "progress" | "done" | "failed" | "stalled" | undefined
       lastDetail: string | undefined
       failures: number
     }
@@ -1274,8 +1275,9 @@ export const Plugin = {
         }
         watcher.failures = 0
         const { state, detail } = run.parsed
-        // Progress repeated with the same detail is not news.
-        if (state === "progress" && detail === watcher.lastDetail) return
+        // The same state with the same detail, from the first run or an earlier tick, is not news.
+        if (state === watcher.lastState && detail === watcher.lastDetail) return
+        watcher.lastState = state
         watcher.lastDetail = detail
         yield* sessions
           .synthetic({
@@ -1346,7 +1348,9 @@ export const Plugin = {
           file: target.file,
           check: input.check,
           invocation: { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id },
-          lastDetail: undefined,
+          // Seeded from the first run, which the tool result already reported, so the session hears it once.
+          lastState: first.parsed.state,
+          lastDetail: first.parsed.detail,
           failures: 0,
         }
         watchers.set(target.id, watcher)

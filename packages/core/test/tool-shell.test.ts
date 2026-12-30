@@ -397,8 +397,6 @@ const loopCommand = isWindows
 const promptCommand = isWindows
   ? "Write-Output 'PS C:\\Users\\jwell>'; Start-Sleep -Seconds 60"
   : "printf 'PS C:\\\\Users\\\\jwell>\\n'; sleep 60"
-const watchDoneCheck = isWindows ? "Write-Output 'done built it'" : "echo 'done built it'"
-const watchProgressCheck = isWindows ? "Write-Output 'progress 50 percent'" : "echo 'progress 50 percent'"
 // Another machine: its command starts there and no next server takes it over, even while the daemon hands off.
 const remoteEnvironment = () => {
   const memory = Environment.makeMemoryDriver()
@@ -3567,12 +3565,17 @@ describe("ShellTool", () => {
             Stream.runHead,
             Effect.forkScoped({ startImmediately: true }),
           )
+          // The first run reports progress in the tool result; the change to done is what wakes the session.
+          const stateFile = path.join(tmp.path, "watch-done")
+          const check = isWindows
+            ? `if (Test-Path ${stateFile}) { Write-Output 'done built it' } else { New-Item -Path ${stateFile} | Out-Null; Write-Output 'progress building' }`
+            : `if [ -f ${stateFile} ]; then echo 'done built it'; else touch ${stateFile}; echo 'progress building'; fi`
           const armed = yield* executeTool(
             registry,
-            watchCall({ shellID, check: watchDoneCheck, interval: 50 }, "call-watch-done"),
+            watchCall({ shellID, check, interval: 50 }, "call-watch-done"),
           )
           expect(armed.status).toBe("completed")
-          expect(armed.output).toContain("reports done: built it")
+          expect(armed.output).toContain("progress: building")
           const clock = Effect.forever(
             Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
           )
@@ -3610,14 +3613,22 @@ describe("ShellTool", () => {
             Stream.runHead,
             Effect.forkScoped({ startImmediately: true }),
           )
-          yield* executeTool(
+          // The first run reports step one in the tool result; only the change to step two is news
+          // for the session, and the repeated step two must stay quiet.
+          const stateFile = path.join(tmp.path, "watch-dedup")
+          const check = isWindows
+            ? `if (Test-Path ${stateFile}) { Write-Output 'progress step two' } else { New-Item -Path ${stateFile} | Out-Null; Write-Output 'progress step one' }`
+            : `if [ -f ${stateFile} ]; then echo 'progress step two'; else touch ${stateFile}; echo 'progress step one'; fi`
+          const armed = yield* executeTool(
             registry,
-            watchCall({ shellID, check: watchProgressCheck, interval: 20 }, "call-watch-dedup"),
+            watchCall({ shellID, check, interval: 20 }, "call-watch-dedup"),
           )
+          expect(armed.status).toBe("completed")
+          expect(armed.output).toContain("progress: step one")
           const first = yield* Fiber.join(admitted)
           expect(first.valueOrUndefined?.data.item.payload).toMatchObject({
-            text: expect.stringContaining("reports progress"),
-            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "progress" }),
+            text: expect.stringContaining("reports progress: step two"),
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "progress", detail: "step two" }),
           })
           // The same detail repeated on later ticks must not wake the session again: sixty virtual
           // seconds of ticking with the same detail produces no further notices.
