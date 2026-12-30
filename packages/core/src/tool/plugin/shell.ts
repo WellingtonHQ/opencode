@@ -16,6 +16,7 @@ import { Config } from "../../config.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { Environment } from "../../environment/index.js"
+import { EnvironmentPath } from "../../environment/path.js"
 import { Environments } from "../../environments.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
@@ -1199,6 +1200,14 @@ export const Plugin = {
     // field predates it.
     const environmentFor = (target: ShellSchema.Info) => environments.get(target.environment ?? Environment.localID)
 
+    // The output file's path as it exists in the watched shell's environment. For a shell outside the Location's
+    // environment the stored path is formatted `env:path`, which only resolves on this host, so the check script
+    // needs the raw path that lives on the machine where the command runs.
+    const watchLogPath = (target: ShellSchema.Info, env: { id: Environment.ID }) => {
+      const parsed = EnvironmentPath.parse(target.file)
+      return parsed !== undefined && parsed.environment === env.id ? parsed.path : target.file
+    }
+
     // The check command's permission requests, built the same way the shell tool builds its own, so a session's
     // shell rules reach a registered check the same way they reach a direct call.
     const checkRequests = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
@@ -1211,7 +1220,7 @@ export const Plugin = {
           kind: "directory",
         })
         return yield* ShellPermissions.requests(access, {
-          command: watchCommand(target.shell, target.file, check),
+          command: watchCommand(target.shell, watchLogPath(target, targetEnv), check),
           program: target.shell,
           target: targetDir,
           policy: Effect.gen(function* () {
@@ -1255,7 +1264,7 @@ export const Plugin = {
         // Runs in the watched shell's environment, so its cwd and output file resolve where the command lives.
         const targetEnv = yield* environmentFor(target)
         const info = yield* shell.create({
-          command: watchCommand(target.shell, target.file, check),
+          command: watchCommand(target.shell, watchLogPath(target, targetEnv), check),
           cwd: target.cwd,
           timeout: WATCH_TIMEOUT_MS,
           shell: target.shell,
