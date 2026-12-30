@@ -3263,14 +3263,20 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
-          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
-            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          )
           const settled = yield* executeTool(registry, call({ command: loopCommand, background: true }, "call-loop"))
           const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
           if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const clock = Effect.forever(
             Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
           )
@@ -3294,14 +3300,20 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
-          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
-            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          )
           const settled = yield* executeTool(registry, call({ command: promptCommand, background: true }, "call-prompt"))
           const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
           if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const clock = Effect.forever(
             Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
           )
@@ -3325,17 +3337,23 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
-          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
-            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          )
           const settled = yield* executeTool(
             registry,
             call({ command: idleCommand, background: true, expect: 100 }, "call-expect"),
           )
           const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
           if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           // 200 ms of virtual running crosses twice the 100 ms expectation but not the 500 ms stall threshold.
           const clock = Effect.forever(
             Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
@@ -3435,14 +3453,21 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
-          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
-            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          )
           const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-done-bg"))
           const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
           if (!shellID) throw new Error("Expected a shell ID")
+          // Subscribed before the watcher arms, and filtered on the shell ID, so neither the first tick is
+          // missed nor a neighbor test's late notice for the shared session can win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const armed = yield* executeTool(
             registry,
             watchCall({ shellID, check: watchDoneCheck, interval: 50 }, "call-watch-done"),
@@ -3472,14 +3497,20 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
-          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
-            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          )
           const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-dedup-bg"))
           const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
           if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           yield* executeTool(
             registry,
             watchCall({ shellID, check: watchProgressCheck, interval: 20 }, "call-watch-dedup"),
@@ -3495,7 +3526,12 @@ describe("ShellTool", () => {
             bus
               .subscribe(SessionEvent.InboxEnqueued)
               .pipe(
-                Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
+                Stream.filter(
+                  (event) =>
+                    event.data.sessionID === sessionID &&
+                    event.data.item.type === "synthetic" &&
+                    event.data.item.payload.metadata?.shellID === shellID,
+                ),
                 Stream.runHead,
               ),
             Effect.gen(function* () {
@@ -3520,14 +3556,21 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
-          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
-            Stream.filter((event) => event.data.sessionID === sessionID && event.data.item.type === "synthetic"),
-            Stream.runHead,
-            Effect.forkScoped({ startImmediately: true }),
-          )
           const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-quarantine-bg"))
           const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
           if (!shellID) throw new Error("Expected a shell ID")
+          // Subscribed before the watcher arms, and filtered on the shell ID, so neither the quarantine
+          // notice is missed nor a neighbor test's late notice for the shared session can win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
           const stateFile = path.join(tmp.path, "watch-state")
           const check = isWindows
             ? `if (Test-Path ${stateFile}) { exit 1 } else { New-Item -Path ${stateFile} | Out-Null; Write-Output 'progress started' }`
@@ -3560,20 +3603,21 @@ describe("ShellTool", () => {
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
           const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-rules-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
           // The first tick may report progress before the rules change, so take the denial itself.
           const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
             Stream.filter(
               (event) =>
                 event.data.sessionID === sessionID &&
                 event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID &&
                 event.data.item.payload.metadata?.state === "watcher-denied",
             ),
             Stream.runHead,
             Effect.forkScoped({ startImmediately: true }),
           )
-          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-rules-bg"))
-          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
-          if (!shellID) throw new Error("Expected a shell ID")
           // PowerShell's echo splits on spaces, so the detail would vanish from the first line.
           const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
           const armed = yield* executeTool(
