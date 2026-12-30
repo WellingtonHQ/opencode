@@ -10,6 +10,7 @@ import { Global } from "@opencode/util/global"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
+import { Environments } from "@opencode/core/environments"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
 import { Job } from "@opencode/core/job"
@@ -17,6 +18,7 @@ import { Location } from "@opencode/core/location"
 import { Permission } from "@opencode/core/permission"
 import { PersistentPty } from "@opencode/core/persistent-pty"
 import { AbsolutePath } from "@opencode/core/schema"
+import { ID } from "@opencode/schema/shell"
 import { Session } from "@opencode/core/session"
 import { RipgrepBinary } from "@opencode/core/ripgrep/binary"
 import { Shell } from "@opencode/core/shell"
@@ -40,6 +42,7 @@ const shellToolNode = makeLocationNode({
     Agent.node,
     Config.node,
     Environment.node,
+    Environments.node,
     FileAccess.node,
     Flag.node,
     Permission.node,
@@ -201,5 +204,83 @@ describe("shell tool", () => {
       expect(ran.targetSpawns).toHaveLength(1)
       expect(ran.targetSpawns[0]).toMatchObject({ command: ran.shell })
     }),
+  )
+
+  it.live("records the environment a shell runs in so a watcher can act there", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const id = Environment.ID.make("elsewhere")
+        const output = Stream.succeed(Buffer.from("elsewhere"))
+        const host = Context.get(yield* Layer.build(hostEnvironmentLayer), Environment.Service)
+        // A background command keeps running, so its handle reports it is still alive.
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            makeHandle({
+              pid: ProcessId(1),
+              exitCode: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.void,
+              stdin: Sink.drain,
+              stdout: output,
+              stderr: Stream.empty,
+              all: output,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+              unref: Effect.succeed(Effect.void),
+            }),
+          ),
+        )
+        const other = elsewhere(tmp.path, {
+          ...host,
+          home: Effect.succeed(tmp.path),
+          ...machineOptions,
+          id,
+          spawner,
+          spawnToFile: (input) =>
+            Effect.gen(function* () {
+              yield* Environment.localFiles.write(input.outputFile, Buffer.from("elsewhere")).pipe(Effect.orDie)
+              return { pid: 1, exit: Effect.never, kill: () => Effect.void }
+            }),
+        })
+        const daemon = Shell.Daemon.of({
+          at: () => Effect.succeed({
+            get: () => undefined,
+            list: () => [],
+            create: () => Effect.fail(new PersistentPty.UnavailableError({ message: "recording only" })),
+            timeout: () => Effect.void,
+            stop: () => Effect.void,
+            remove: () => Effect.void,
+            release: () => Effect.void,
+          }),
+          watch: () => Effect.void,
+          handoffPrepared: () => false,
+        })
+        return yield* Effect.gen(function* () {
+          const registry = yield* Tool.Service
+          const shells = yield* Shell.Service
+          const settled = yield* executeTool(registry, {
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: "call-shell", name: "shell", input: { command: "echo elsewhere", background: true } },
+          })
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const info = yield* shells.get(ID.make(shellID))
+          expect(info.environment).toBe(id)
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(LayerNode.group([Tool.node, shellToolNode, ShellSelect.node, Shell.node]), [
+              ...other.replacements,
+              Environment.node.replace(recordingEnvironmentLayer([])),
+              Shell.daemonNode.replace(Layer.succeed(Shell.Daemon, daemon)),
+              PersistentPty.node.replace(disabledPersistentPtyLayer),
+              Session.node.replace(Layer.mock(Session.Service, { revert })),
+              Config.node.replace(Config.testLayer()),
+              Global.node.replace(tempGlobalLayer),
+            ]),
+          ),
+        )
+      }),
+    ),
   )
 })

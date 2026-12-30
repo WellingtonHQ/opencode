@@ -9,6 +9,7 @@ import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { Environment } from "@opencode/core/environment/index"
+import { Environments } from "@opencode/core/environments"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
 import { Job } from "@opencode/core/job"
@@ -67,6 +68,7 @@ const pluginSupervisor = makeLocationNode({
     Bus.node,
     Config.node,
     Environment.node,
+    Environments.node,
     FileAccess.node,
     Flag.node,
     Job.node,

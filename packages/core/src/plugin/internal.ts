@@ -34,6 +34,7 @@ import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Bus } from "../bus.js"
 import { Environment } from "../environment/index.js"
+import { Environments } from "../environments.js"
 import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
@@ -158,6 +159,7 @@ const nodes = [
   Database.node,
   Bus.node,
   Environment.node,
+  Environments.node,
   FileAccess.node,
   FileMutation.node,
   FileWrite.node,

@@ -16,13 +16,14 @@ import { Config } from "../../config.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { Environment } from "../../environment/index.js"
+import { Environments } from "../../environments.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
 import { Machine } from "../../machine/index.js"
 import { Permission } from "../../permission.js"
 import { RipgrepBinary } from "../../ripgrep/binary.js"
-import { NonNegativeInt, PositiveInt } from "../../schema.js"
+import { AbsolutePath, NonNegativeInt, PositiveInt } from "../../schema.js"
 import { Session } from "../../session.js"
 import { SessionMessage } from "../../session/message.js"
 import { SessionSchema } from "../../session/schema.js"
@@ -682,6 +683,7 @@ export const Plugin = {
     const flags = yield* Flag.Service
     const ripgrep = yield* RipgrepBinary.Service
     const config = yield* Config.Service
+    const environments = yield* Environments.Service
 
     const isPairedMachine = (target: FileAccess.Target) =>
       target.machine !== undefined && !Workspace.isID(target.machine)
@@ -1193,12 +1195,21 @@ export const Plugin = {
         ? `$env:OPENCODE_WATCH_LOG="${file}"; ${check}`
         : `OPENCODE_WATCH_LOG="${file}" ${check}`
 
+    // The environment the watched shell runs in, so the check can run and resolve paths there; local when the
+    // field predates it.
+    const environmentFor = (target: ShellSchema.Info) => environments.get(target.environment ?? Environment.localID)
+
     // The check command's permission requests, built the same way the shell tool builds its own, so a session's
     // shell rules reach a registered check the same way they reach a direct call.
     const checkRequests = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
       Effect.gen(function* () {
-        const workingDirectory = yield* currentWorkingDirectory
-        const targetDir = yield* access.resolve({ path: target.cwd, base: workingDirectory, kind: "directory" })
+        const targetEnv = yield* environmentFor(target)
+        const targetDir = yield* access.resolve({
+          path: target.cwd,
+          // The cwd was written in the watched shell's environment, so it resolves there, not in the Location's.
+          base: { absolute: AbsolutePath.make(target.cwd), environment: { id: targetEnv.id } },
+          kind: "directory",
+        })
         return yield* ShellPermissions.requests(access, {
           command: watchCommand(target.shell, target.file, check),
           program: target.shell,
@@ -1241,11 +1252,14 @@ export const Plugin = {
     // the check counts as a failed check, so the runner itself never fails.
     const runCheck = (target: ShellSchema.Info, check: string): Effect.Effect<CheckRun, never, never> =>
       Effect.gen(function* () {
+        // Runs in the watched shell's environment, so its cwd and output file resolve where the command lives.
+        const targetEnv = yield* environmentFor(target)
         const info = yield* shell.create({
           command: watchCommand(target.shell, target.file, check),
           cwd: target.cwd,
           timeout: WATCH_TIMEOUT_MS,
           shell: target.shell,
+          environment: targetEnv,
           metadata: { sessionID: target.metadata.sessionID, watcher: true },
         })
         const result = yield* shell.result(info)

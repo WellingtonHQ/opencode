@@ -36,6 +36,7 @@ import { CodeModeJob } from "@opencode/core/codemode/job"
 import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
+import { Environments } from "@opencode/core/environments"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Location } from "@opencode/core/location"
@@ -171,6 +172,7 @@ const shellPluginSupervisor = makeLocationNode({
     Agent.node,
     Config.node,
     Environment.node,
+    Environments.node,
     FileAccess.node,
     Flag.node,
     Permission.node,
@@ -2278,6 +2280,7 @@ describe("ShellTool", () => {
             Agent.node,
             Config.node,
             Environment.node,
+            Environments.node,
             FileAccess.node,
             Flag.node,
             Permission.node,
