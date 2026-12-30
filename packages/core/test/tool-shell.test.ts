@@ -3164,6 +3164,31 @@ describe("ShellTool", () => {
     }),
   )
 
+  it.live("does not advertise the expect field while the shell_stall flag is off", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const info = (yield* registry.list()).find((tool) => tool.id === "shell")!
+          // A promise the sweep never keeps would be advertised, so the field itself stays out of the input.
+          expect("expect" in (info.input as { fields: Record<string, unknown> }).fields).toBe(false)
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("advertises the expect field while the shell_stall flag is on", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const info = (yield* registry.list()).find((tool) => tool.id === "shell")!
+          expect("expect" in (info.input as { fields: Record<string, unknown> }).fields).toBe(true)
+        }),
+      )
+    }),
+  )
+
   stallIt.effect("wakes the session when a backgrounded command stops producing output", () =>
     withTempDir((tmp) => {
       reset()

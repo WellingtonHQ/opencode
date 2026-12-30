@@ -94,30 +94,34 @@ const withPersistent = <Fields extends Schema.Struct.Fields>(base: Schema.Struct
   Schema.Struct({ ...base.fields, ...ShellPersistent.inputFields })
 
 // The stall notice is only promised while the sweep is enabled: a build with the flag off never sends
-// one, so the description must not promise one.
+// one, so the description must not promise one, and the expect field that feeds it is not advertised.
+const shellFields = (stall: boolean) => ({
+  command: Schema.String.annotate({ description: "Shell command string to execute" }),
+  workdir: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
+  }),
+  timeout: Schema.optionalKey(NonNegativeInt).annotate({
+    description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
+  }),
+  background: Schema.optionalKey(Schema.Boolean).annotate({
+    description: `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${
+      stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
+    } DO NOT poll for completion.`,
+  }),
+})
+const expectField = Schema.optionalKey(NonNegativeInt).annotate({
+  description:
+    "The duration in milliseconds you expect the command to take. You will be told if it is still running after twice that long.",
+})
+
 const input = (stall = false, persistent = false) => {
-  const stallNotice = stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
-  const base = Schema.Struct({
-    command: Schema.String.annotate({ description: "Shell command string to execute" }),
-    workdir: Schema.optionalKey(Schema.String).annotate({
-      description:
-        "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
-    }),
-    timeout: Schema.optionalKey(NonNegativeInt).annotate({
-      description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
-    }),
-    background: Schema.optionalKey(Schema.Boolean).annotate({
-      description: `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${stallNotice} DO NOT poll for completion.`,
-    }),
-    expect: Schema.optionalKey(NonNegativeInt).annotate({
-      description:
-        "The duration in milliseconds you expect the command to take. You will be told if it is still running after twice that long.",
-    }),
-  })
+  const base = stall ? Schema.Struct({ ...shellFields(stall), expect: expectField }) : Schema.Struct(shellFields(stall))
   return persistent ? withPersistent(base) : base
 }
 
-export const Input = input()
+// The executor's input: the superset that includes the stall-only field.
+export const Input = Schema.Struct({ ...shellFields(true), expect: expectField })
 
 // The progress-check tool's input: a script the model writes for one running background command.
 export const WatchInput = Schema.Struct({
@@ -133,7 +137,9 @@ export const WatchInput = Schema.Struct({
   }),
 })
 
-const CodeModeInput = Schema.Struct(Struct.omit(Input.fields, ["timeout", "background"]))
+// Code Mode never backgrounds, so the stall-only field stays out of its input.
+const codeModeBase = Schema.Struct(shellFields(false))
+const CodeModeInput = Schema.Struct(Struct.omit(codeModeBase.fields, ["timeout", "background"]))
 
 const CodeModeTimeoutInput = Schema.Struct({
   ...CodeModeInput.fields,
