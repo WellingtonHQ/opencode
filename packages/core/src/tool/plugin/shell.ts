@@ -241,8 +241,7 @@ const toolResult = (output: Output, timeout?: number, structured = output) => {
 // The error a Code Mode or automation call throws once its timeout stopped the command.
 // Only codemode_shell_timeout caps the timeout, so only then does the message name the maximum.
 const timedOut = (command: string, timeout: number, output: Output, capped: boolean) => {
-  const line = command.trim().split("\n")[0] ?? ""
-  const shown = line.length > 80 ? `${line.slice(0, 80)}…` : line
+  const shown = shownCommand(command)
   return [
     !capped
       ? `\`${shown}\` was stopped at its ${timeout / 1_000}-second timeout. If it needs longer, pass a larger timeout.`
@@ -300,8 +299,7 @@ const expectText = (info: ShellSchema.Info, ranMs: number, expectMs: number) => 
 // the minimum silence and capped by the threshold. A quiet command keeps the full threshold.
 export const effectiveStallThreshold = (growth: number[], threshold: number, minSilence: number): number => {
   if (growth.length < 3) return threshold
-  const gaps: number[] = []
-  for (let i = 1; i < growth.length; i++) gaps.push(growth[i] - growth[i - 1])
+  const gaps = growth.slice(1).map((t, i) => t - growth[i])
   gaps.sort((a, b) => a - b)
   const cadence = gaps[gaps.length >> 1]
   return Math.min(threshold, Math.max(minSilence, STALL_CADENCE_FACTOR * cadence))
