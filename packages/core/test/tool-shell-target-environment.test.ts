@@ -60,6 +60,8 @@ const shellToolNode = makeLocationNode({
 
 const sessionID = Session.ID.make("ses_shell_target_environment_test")
 const it = testEffect(Layer.succeed(Flag.Overrides, undefined))
+// The watch tool refuses to arm while the shell_stall flag is off, so its tests run with the flag on.
+const watchIt = testEffect(Layer.succeed(Flag.Overrides, "shell_stall"))
 // A foreground command never reaches its session; `Layer.mock` only fills in functions.
 const revert: Session.Interface["revert"] = {
   stage: () => Effect.die("unused"),
@@ -272,6 +274,112 @@ describe("shell tool", () => {
             AppNodeBuilder.build(LayerNode.group([Tool.node, shellToolNode, ShellSelect.node, Shell.node]), [
               ...other.replacements,
               Environment.node.replace(recordingEnvironmentLayer([])),
+              Shell.daemonNode.replace(Layer.succeed(Shell.Daemon, daemon)),
+              PersistentPty.node.replace(disabledPersistentPtyLayer),
+              Session.node.replace(Layer.mock(Session.Service, { revert })),
+              Config.node.replace(Config.testLayer()),
+              Global.node.replace(tempGlobalLayer),
+            ]),
+          ),
+        )
+      }),
+    ),
+  )
+
+  watchIt.live("hands a watch on a remote shell the raw output path, not the formatted one", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const id = Environment.ID.make("elsewhere")
+        const spawns: ChildProcess.Command[] = []
+        const output = Stream.succeed(Buffer.from("done ok"))
+        const host = Context.get(yield* Layer.build(hostEnvironmentLayer), Environment.Service)
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            spawns.push(command)
+            return makeHandle({
+              pid: ProcessId(1),
+              exitCode: Effect.succeed(ExitCode(0)),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              stdin: Sink.drain,
+              stdout: output,
+              stderr: Stream.empty,
+              all: output,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+              unref: Effect.succeed(Effect.void),
+            })
+          }),
+        )
+        const other = elsewhere(tmp.path, {
+          ...host,
+          home: Effect.succeed(tmp.path),
+          ...machineOptions,
+          id,
+          spawner,
+          // A remote target writes its own output file, so record the spawn there, not in the spawner. The watched
+          // command keeps running so the watch can arm it; the check command completes so its result can be read.
+          spawnToFile: (input) =>
+            Effect.gen(function* () {
+              const isCheck = input.args.some((arg) => String(arg).includes("OPENCODE_WATCH_LOG"))
+              spawns.push(ChildProcess.make(input.command, [...input.args], { cwd: input.cwd, env: input.env }))
+              yield* Environment.localFiles.write(input.outputFile, Buffer.from("done ok")).pipe(Effect.orDie)
+              return { pid: 1, exit: isCheck ? Effect.succeed({ code: 0 }) : Effect.never, kill: () => Effect.void }
+            }),
+        })
+        const daemon = Shell.Daemon.of({
+          at: () => Effect.succeed({
+            get: () => undefined,
+            list: () => [],
+            create: () => Effect.fail(new PersistentPty.UnavailableError({ message: "recording only" })),
+            timeout: () => Effect.void,
+            stop: () => Effect.void,
+            remove: () => Effect.void,
+            release: () => Effect.void,
+          }),
+          watch: () => Effect.void,
+          handoffPrepared: () => false,
+        })
+        return yield* Effect.gen(function* () {
+          const registry = yield* Tool.Service
+          const settled = yield* executeTool(registry, {
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: "call-shell", name: "shell", input: { command: "echo elsewhere", background: true } },
+          })
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // The check runs during arming, so its spawn is recorded by the time the watch call returns.
+          yield* executeTool(registry, {
+            sessionID,
+            ...toolIdentity,
+            call: { type: "tool-call", id: "call-watch", name: "watch", input: { shellID, check: "echo 'done ok'", interval: 60_000 } },
+          })
+          // The check ran in the remote environment, so its OPENCODE_WATCH_LOG is the raw path there, not `elsewhere:/…`.
+          const check = spawns.find(
+            (command) => command._tag === "StandardCommand" && command.args.some((arg) => String(arg).includes("OPENCODE_WATCH_LOG")),
+          )
+          if (check === undefined || check._tag !== "StandardCommand") throw new Error("Expected a check spawn")
+          const log = check.args.find((arg) => String(arg).includes("OPENCODE_WATCH_LOG"))!
+          expect(log).not.toContain(`${id}:`)
+          expect(log).toContain(tmp.path)
+        }).pipe(
+          Effect.provide(
+            AppNodeBuilder.build(LayerNode.group([Tool.node, shellToolNode, ShellSelect.node, Shell.node]), [
+              ...other.replacements,
+              Environment.node.replace(recordingEnvironmentLayer([])),
+              // The watcher looks the watched shell's environment up by id, so stand in for the machine registry.
+              Environments.node.replace(
+                Layer.succeed(
+                  Environments.Service,
+                  Environments.Service.of({
+                    get: () => Effect.succeed(other.environment),
+                    lookup: () => Effect.succeed(other.environment),
+                    has: () => Effect.succeed(true),
+                    availability: () => Effect.succeed({ _tag: "Ready" }),
+                  }),
+                ),
+              ),
               Shell.daemonNode.replace(Layer.succeed(Shell.Daemon, daemon)),
               PersistentPty.node.replace(disabledPersistentPtyLayer),
               Session.node.replace(Layer.mock(Session.Service, { revert })),
