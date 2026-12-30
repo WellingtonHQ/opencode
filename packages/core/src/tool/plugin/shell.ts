@@ -22,7 +22,7 @@ import { FileAccess } from "../../file-access.js"
 import { Machine } from "../../machine/index.js"
 import { Permission } from "../../permission.js"
 import { RipgrepBinary } from "../../ripgrep/binary.js"
-import { NonNegativeInt } from "../../schema.js"
+import { NonNegativeInt, PositiveInt } from "../../schema.js"
 import { Session } from "../../session.js"
 import { SessionMessage } from "../../session/message.js"
 import { SessionSchema } from "../../session/schema.js"
@@ -110,7 +110,8 @@ const shellFields = (stall: boolean) => ({
     } DO NOT poll for completion.`,
   }),
 })
-const expectField = Schema.optionalKey(NonNegativeInt).annotate({
+// Positive, so an expectation of zero cannot fire the over-expected check on the first sweep.
+const expectField = Schema.optionalKey(PositiveInt).annotate({
   description:
     "The duration in milliseconds you expect the command to take. You will be told if it is still running after twice that long.",
 })
