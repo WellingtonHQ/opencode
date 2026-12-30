@@ -3690,8 +3690,9 @@ describe("ShellTool", () => {
             watchCall({ shellID, check, interval: 50 }, "call-watch-quarantine"),
           )
           expect(armed.status).toBe("completed")
+          // 1.5x real time, so the two virtual interval seconds fit in ~1.3 s of real time; the check spawns are the slow part.
           const clock = Effect.forever(
-            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("30 millis"))),
           )
           yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
           const notice = yield* Fiber.join(admitted)
