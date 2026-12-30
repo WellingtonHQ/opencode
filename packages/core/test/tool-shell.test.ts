@@ -3372,6 +3372,26 @@ describe("ShellTool", () => {
     }),
   )
 
+  watchIt.effect("refuses to arm a progress check the session's shell rules deny", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-deny-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          denyAction = "shell"
+          const denied = yield* executeTool(registry, watchCall({ shellID, check: "echo progress ok" }, "call-watch-deny"))
+          expect(denied.status).toBe("error")
+          // The boundary surfaces the policy reason, not the tool's generic message.
+          expect(JSON.stringify(denied.error)).toContain("Permission denied: shell")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
   watchIt.effect("reports a progress check's result to the session", () =>
     withTempDir((tmp) => {
       reset()
@@ -3489,6 +3509,51 @@ describe("ShellTool", () => {
             text: expect.stringContaining("failed 3 checks in a row"),
             description: idleCommand,
             metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-failed" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("disables a progress check when the session's rules stop permitting it", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          // The first tick may report progress before the rules change, so take the denial itself.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.state === "watcher-denied",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-rules-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // PowerShell's echo splits on spaces, so the detail would vanish from the first line.
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 100 }, "call-watch-rules"),
+          )
+          expect(armed.status).toBe("completed")
+          denyAction = "shell"
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("no longer permitted"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-denied" }),
           })
           const shell = yield* Shell.Service
           yield* shell.stop(ID.make(shellID), "killed")

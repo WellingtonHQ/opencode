@@ -1152,6 +1152,8 @@ export const Plugin = {
       readonly command: string
       readonly file: string
       readonly check: string
+      // The requester fields the check's permission asserts use on every tick; a tick has no tool context of its own.
+      readonly invocation: Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
       lastDetail: string | undefined
       failures: number
     }
@@ -1173,6 +1175,29 @@ export const Plugin = {
       /pwsh|powershell|cmd/iu.test(shellName)
         ? `$env:OPENCODE_WATCH_LOG="${file}"; ${check}`
         : `OPENCODE_WATCH_LOG="${file}" ${check}`
+
+    // Clears the check command through the same permission path the shell tool uses for its own commands,
+    // so a session's shell deny rules reach a registered check the same way they reach a direct call.
+    const assertCheck = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+      Effect.gen(function* () {
+        const workingDirectory = yield* currentWorkingDirectory
+        const targetDir = yield* access.resolve({ path: target.cwd, base: workingDirectory, kind: "directory" })
+        const requests = yield* ShellPermissions.requests(access, {
+          command: watchCommand(target.shell, target.file, check),
+          program: target.shell,
+          target: targetDir,
+          policy: Effect.gen(function* () {
+            const session = yield* sessions.get(inv.sessionID)
+            const agent = yield* agents.resolve(inv.agent)
+            return Permission.Policy.fromRules(agent?.permissions ?? [], session.permissions ?? [])
+          }),
+        })
+        yield* Effect.forEach(
+          requests,
+          (request) => permission.assert({ ...request, ...Permission.invocation(inv) }),
+          { discard: true },
+        )
+      })
 
     // Runs a check script once against a running shell and reads its state line. Any failure to run
     // the check counts as a failed check, so the runner itself never fails.
@@ -1201,12 +1226,28 @@ export const Plugin = {
       `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) reports ${state}: ${detail}. Read its output file at ${watcher.file} for context, and act on the result.`
     const watcherFailedText = (watcher: Watcher, output: string) =>
       `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) failed ${WATCH_MAX_FAILURES} checks in a row, so it is disabled. Last output: ${output.slice(0, 300) || "(none)"}. The standard stall check keeps watching the command.`
+    const watcherDeniedText = (watcher: Watcher) =>
+      `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) was disabled because its command is no longer permitted by the session. The standard stall check keeps watching the command.`
 
     const watchTick = (watcher: Watcher) =>
       Effect.gen(function* () {
         const current = yield* shell.get(watcher.shellID).pipe(Effect.option)
         if (Option.isNone(current) || current.value.status !== "running") {
           watchers.delete(watcher.shellID)
+          return
+        }
+        // A tick is not a tool execution, so a denial here ends the watcher instead of surfacing to a model.
+        const allowed = yield* assertCheck(current.value, watcher.check, watcher.invocation).pipe(Effect.exit)
+        if (Exit.isFailure(allowed)) {
+          watchers.delete(watcher.shellID)
+          yield* sessions
+            .synthetic({
+              sessionID: watcher.sessionID,
+              description: watcher.command,
+              text: watcherDeniedText(watcher),
+              metadata: { source: "shell-watcher", shellID: watcher.shellID, state: "watcher-denied" },
+            })
+            .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
           return
         }
         const run = yield* runCheck(current.value, watcher.check)
@@ -1250,7 +1291,7 @@ export const Plugin = {
         }
       })
 
-    const watchExecute = (input: typeof WatchInput.Type) =>
+    const watchExecute = (input: typeof WatchInput.Type, context: Tool.Context) =>
       Effect.gen(function* () {
         if (!(yield* flags.enabled("shell_stall")))
           return yield* Effect.fail(new ToolFailure({ message: "Progress checking is disabled while the shell_stall flag is off." }))
@@ -1266,6 +1307,15 @@ export const Plugin = {
         const sessionID = target.metadata.sessionID
         if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID))
           return yield* Effect.fail(new ToolFailure({ message: `Shell command ${input.shellID} has no session to tell.` }))
+        yield* permission.assert({
+          action: "watch",
+          resources: [target.id],
+          save: ["*"],
+          ...Permission.invocation(context),
+        })
+        // Outside the runner's exit blanket on purpose: a user decline must reach the execution boundary,
+        // not count as a failed check.
+        yield* assertCheck(target, input.check, context)
         const first = yield* runCheck(target, input.check)
         if (!first.ok)
           return yield* Effect.fail(
@@ -1280,6 +1330,7 @@ export const Plugin = {
           command: target.command,
           file: target.file,
           check: input.check,
+          invocation: { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id },
           lastDetail: undefined,
           failures: 0,
         }
@@ -1361,7 +1412,9 @@ export const Plugin = {
             input: WatchInput,
             output: Schema.String,
             options: { codemode: false },
-            execute: (input: typeof WatchInput.Type) => watchExecute(input),
+            // The blanket converts the expected typed errors; a permission decline dies beneath it, as it must.
+            execute: (input: typeof WatchInput.Type, context: Tool.Context) =>
+              watchExecute(input, context).pipe(Effect.mapError(toolFailure(`Unable to watch ${input.shellID}`))),
           })
       })
       .pipe(Effect.orDie)
