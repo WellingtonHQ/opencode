@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import { realpathSync, watch } from "node:fs"
 import os from "os"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import {
   Cause,
   Deferred,
@@ -290,6 +290,20 @@ const checkIt = testEffect(
       Layer.mergeAll(
         Layer.succeed(Flag.Overrides, "shell_stall"),
         Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+        Layer.succeed(ShellTool.StallMinSilence, "100 millis"),
+      ),
+    ),
+  ),
+)
+// A 10 ms sweep, so a command that grows every sweep has a 100 ms cadence window, well under the
+// 500 ms threshold a quiet command keeps.
+const stallChattyIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "10 millis"),
         Layer.succeed(ShellTool.StallThreshold, "500 millis"),
         Layer.succeed(ShellTool.StallMinSilence, "100 millis"),
       ),
@@ -3397,6 +3411,66 @@ describe("ShellTool", () => {
     }),
   )
 
+  stallChattyIt.effect("stalls a chatty command well before the full threshold", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const release = path.join(tmp.path, "chatty-release")
+          // Distinct lines, so the repeat-line check stays quiet while the cadence window is measured.
+          const command = isWindows
+            ? `for ($i = 0; $i -lt 1000; $i++) { "line$i"; if (Test-Path '${release}') { break }; Start-Sleep -Milliseconds 20 }; Start-Sleep -Seconds 60`
+            : `for i in $(seq 1 1000); do echo "line$i"; [ -f '${release}' ] && break; sleep 0.02; done; sleep 60`
+          const settled = yield* executeTool(registry, call({ command, background: true }, "call-chatty"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          // A growing command never stalls: one virtual second of ticking produces no notice.
+          const quiet = yield* Effect.race(
+            Fiber.join(admitted),
+            Effect.gen(function* () {
+              for (let i = 0; i < 100; i++) yield* Effect.promise(() => Bun.sleep(20))
+              return "quiet" as const
+            }),
+          )
+          expect(quiet).toBe("quiet")
+          // The output stops; the cadence window is 100 ms, so the notice lands long before the 500 ms threshold.
+          yield* Effect.promise(() => Bun.write(release, ""))
+          const early = yield* Effect.race(
+            Fiber.join(admitted),
+            Effect.gen(function* () {
+              for (let i = 0; i < 45; i++) yield* Effect.promise(() => Bun.sleep(20))
+              return "slow" as const
+            }),
+          )
+          const notice = typeof early === "string" ? undefined : early.valueOrUndefined
+          expect(notice?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("has produced no output"),
+            description: command,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "stalled" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
   watchIt.effect("rejects a progress check that fails its first run", () =>
     withTempDir((tmp) => {
       reset()
@@ -5148,6 +5222,34 @@ describe("ShellTool.notify persistent shells", () => {
         yield* Deferred.succeed(reportGate, undefined)
       }),
   )
+})
+
+describe("effectiveStallThreshold", () => {
+  test("keeps the full threshold while a command has grown fewer than three times", () => {
+    expect(ShellTool.effectiveStallThreshold([], 120_000, 60_000)).toBe(120_000)
+    expect(ShellTool.effectiveStallThreshold([1_000], 120_000, 60_000)).toBe(120_000)
+    expect(ShellTool.effectiveStallThreshold([1_000, 2_000], 120_000, 60_000)).toBe(120_000)
+  })
+
+  test("judges a chatty command against ten times its median growth gap", () => {
+    // Grown every 10 s: ten times the gap is 100 s, inside the floor and the cap.
+    expect(ShellTool.effectiveStallThreshold([0, 10_000, 20_000, 30_000], 120_000, 60_000)).toBe(100_000)
+  })
+
+  test("floors the cadence window at the minimum silence", () => {
+    // Grown every 100 ms: ten times the gap is 1 s, below the 60 s floor.
+    expect(ShellTool.effectiveStallThreshold([0, 100, 200, 300], 120_000, 60_000)).toBe(60_000)
+  })
+
+  test("caps the cadence window at the threshold", () => {
+    // Grown every 20 s: ten times the gap is 200 s, above the 120 s cap.
+    expect(ShellTool.effectiveStallThreshold([0, 20_000, 40_000, 60_000], 120_000, 60_000)).toBe(120_000)
+  })
+
+  test("takes the median gap, so one long pause does not stretch the window", () => {
+    // Gaps of 100 ms, 100 ms, and 90 s: the median is 100 ms, floored to 60 s.
+    expect(ShellTool.effectiveStallThreshold([0, 100, 200, 90_200], 120_000, 60_000)).toBe(60_000)
+  })
 })
 
 function evicted(shell: Shell.Interface, id: ID) {
