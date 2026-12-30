@@ -3333,6 +3333,48 @@ describe("ShellTool", () => {
     }),
   )
 
+  checkIt.effect("reports a repeating line once while it keeps repeating", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          // Prints 30 lines at once (past the 25-repeat threshold) then keeps printing the same line fast enough
+          // that the output grows on every sweep, so a per-sweep reset would re-report it each time.
+          const command = isWindows
+            ? "1..30 | ForEach-Object { 'retry failed' }; for ($i = 0; $i -lt 400; $i++) { 'retry failed'; Start-Sleep -Milliseconds 5 }"
+            : "for i in $(seq 30); do echo 'retry failed'; done; for i in $(seq 400); do echo 'retry failed'; sleep 0.005; done"
+          const settled = yield* executeTool(registry, call({ command, background: true }, "call-loop-once"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const notices: unknown[] = []
+          const collector = bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID &&
+                event.data.item.payload.metadata?.state === "loop",
+            ),
+            Stream.map((event) => event.data.item),
+            Stream.runForEach((item) => Effect.sync(() => notices.push(item))),
+          )
+          yield* collector.pipe(Effect.forkScoped({ startImmediately: true }))
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          // ~4 sweeps of the still-repeating command; the collector records each loop notice it sends.
+          for (let i = 0; i < 20; i++) yield* Effect.promise(() => Bun.sleep(20))
+          yield* Effect.promise(() => Bun.sleep(50))
+          expect(notices.length).toBe(1)
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
   checkIt.effect("wakes the session when a background command ends at an interactive prompt", () =>
     withTempDir((tmp) => {
       reset()

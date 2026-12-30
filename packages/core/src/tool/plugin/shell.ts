@@ -333,6 +333,8 @@ type StallBaseline = {
   notified: boolean
   growth: number[]
   loopNotified: boolean
+  // The line a loop notice was sent for; the episode stays open while the last line is still that one.
+  loopLine: string | undefined
   promptNotified: boolean
   expectNotified: boolean
 }
@@ -378,6 +380,7 @@ const stallSweep = (
           notified: false,
           growth: [now],
           loopNotified: false,
+          loopLine: undefined,
           promptNotified: false,
           expectNotified: false,
         })
@@ -390,7 +393,9 @@ const stallSweep = (
           seenAt: baseline.seenAt,
           notified: false,
           growth: [...baseline.growth, now].slice(-8),
-          loopNotified: false,
+          // A repeated line that is still the same keeps its loop episode open; only a new line closes it.
+          loopNotified: baseline.loopNotified,
+          loopLine: baseline.loopLine,
           promptNotified: false,
           expectNotified: baseline.expectNotified,
         }
@@ -402,9 +407,15 @@ const stallSweep = (
         .pipe(Effect.orElseSucceed(() => undefined))
       const tailInfo = tail === undefined ? undefined : outputTail(tail.output)
       if (tailInfo?.lastLine !== undefined) {
+        // The loop episode closes only when the last line changes, so an ongoing loop is reported once, not every sweep.
+        if (baseline.loopNotified && tailInfo.lastLine !== baseline.loopLine) {
+          baseline = { ...baseline, loopNotified: false, loopLine: undefined }
+          baselines.set(info.id, baseline)
+        }
         // A loop or a prompt already told about this episode; the plain stall notice would repeat it.
         if (tailInfo.repeat >= LOOP_REPEAT && !baseline.loopNotified) {
-          baselines.set(info.id, { ...baseline, loopNotified: true, notified: true })
+          baseline = { ...baseline, loopNotified: true, loopLine: tailInfo.lastLine, notified: true }
+          baselines.set(info.id, baseline)
           yield* wake(
             info,
             sessionID,
