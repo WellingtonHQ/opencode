@@ -1181,6 +1181,13 @@ export const Plugin = {
       | { readonly ok: true; readonly parsed: { readonly state: "progress" | "done" | "failed" | "stalled"; readonly detail: string } }
       | { readonly ok: false; readonly output: string; readonly timedOut?: true }
 
+    // Whether a tick may run the check: allowed, denied by the session's policy, or unevaluable because the
+    // environment or cwd it needs is gone. Only a policy denial reads as "no longer permitted".
+    type CheckGate =
+      | { readonly allowed: true }
+      | { readonly allowed: false; readonly denied: true }
+      | { readonly allowed: false; readonly denied: false; readonly message: string }
+
     // The first non-empty line of a check's output, as its state and detail.
     const watchParse = (output: string) => {
       const line = output.split(/\r?\n/).map((item) => item.trim()).find((item) => item.length > 0)
@@ -1242,19 +1249,27 @@ export const Plugin = {
         )
       })
 
-    // True only when the check is already permitted. A tick has no user to prompt, so an "ask" settles to a denial
-    // that ends the watcher instead of hanging the loop on a pending permission request.
-    const checkAllowed = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+    // Whether a tick may run the check. A tick has no user to prompt, so an "ask" settles to a denial that ends the
+    // watcher instead of hanging the loop on a pending permission request. A failure to resolve the environment or
+    // cwd is not a denial: it reports the reason so the notice does not blame the session's policy.
+    const checkAllowed = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]): Effect.Effect<CheckGate> =>
       Effect.gen(function* () {
         const requests = yield* checkRequests(target, check, inv)
         const results = yield* Effect.forEach(
           requests,
           (request) => permission.allows({ ...request, ...Permission.invocation(inv) }),
         )
-        return results.every((allowed) => allowed)
+        return results.every((allowed) => allowed) ? { allowed: true as const } : { allowed: false as const, denied: true as const }
       }).pipe(
         Effect.exit,
-        Effect.map((exit) => (Exit.isFailure(exit) ? false : exit.value)),
+        Effect.map((exit) => {
+          if (Exit.isSuccess(exit)) return exit.value
+          // The failure is a reason the check could not be evaluated (the environment or cwd it needs is gone), not a
+          // denial by the session's policy.
+          const failure = Exit.findErrorOption(exit)
+          const message = Option.isSome(failure) ? (failure.value as { message?: string }).message : undefined
+          return { allowed: false as const, denied: false as const, message: message ?? "the check could not be evaluated" }
+        }),
       )
 
     // Runs a check script once against a running shell and reads its state line. Any failure to run
@@ -1289,6 +1304,8 @@ export const Plugin = {
       `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) failed ${WATCH_MAX_FAILURES} checks in a row, so it is disabled. Last output: ${output.slice(0, 300) || "(none)"}. The standard stall check keeps watching the command.`
     const watcherDeniedText = (watcher: Watcher) =>
       `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) was disabled because its command is no longer permitted by the session. The standard stall check keeps watching the command.`
+    const watcherUnavailableText = (watcher: Watcher, message: string) =>
+      `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) was disabled because it can no longer be run: ${message}. The standard stall check keeps watching the command.`
 
     const watchTick = (watcher: Watcher) =>
       Effect.gen(function* () {
@@ -1299,14 +1316,15 @@ export const Plugin = {
         }
         // A tick has no user to prompt, so it proceeds only when the check is already permitted; an "ask" or a
         // denial ends the watcher instead of hanging the loop on a pending permission request.
-        if (!(yield* checkAllowed(current.value, watcher.check, watcher.invocation))) {
+        const gate = yield* checkAllowed(current.value, watcher.check, watcher.invocation)
+        if (!gate.allowed) {
           watchers.delete(watcher.shellID)
           yield* sessions
             .synthetic({
               sessionID: watcher.sessionID,
               description: watcher.command,
-              text: watcherDeniedText(watcher),
-              metadata: { source: "shell-watcher", shellID: watcher.shellID, state: "watcher-denied" },
+              text: gate.denied ? watcherDeniedText(watcher) : watcherUnavailableText(watcher, gate.message),
+              metadata: { source: "shell-watcher", shellID: watcher.shellID, state: gate.denied ? "watcher-denied" : "watcher-unavailable" },
             })
             .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
           return
