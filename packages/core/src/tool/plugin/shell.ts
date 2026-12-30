@@ -351,7 +351,7 @@ const stallSweep = (
   shell: Shell.Interface,
   sessions: Pick<Session.Interface, "synthetic">,
   baselines: Map<string, StallBaseline>,
-): Effect.Effect<void, Session.SyntheticConflictError, never> =>
+): Effect.Effect<void, never, never> =>
   Effect.gen(function* () {
     if (!(yield* flags.enabled("shell_stall"))) return
     const configured = Config.latest(yield* config.entries(), "experimental")?.shell_stall_timeout
@@ -363,8 +363,13 @@ const stallSweep = (
     const wake = (info: ShellSchema.Info, sessionID: SessionSchema.ID, text: string, metadata: Record<string, unknown>) =>
       sessions
         .synthetic({ sessionID, description: info.command, text, metadata })
-        // The synthetic result is a payload object, not void; mapping it away keeps the sweep's return type void.
-        .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+        // A gone session or a lifecycle race (deletion, revert, compaction) just ends this notice; neither stops the
+        // sweep, which runs on a schedule for the life of the process.
+        .pipe(
+          Effect.catchTag("Session.NotFoundError", () => Effect.void),
+          Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
+          Effect.map(() => undefined),
+        )
     for (const info of running) {
       const sessionID = info.metadata.sessionID
       if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID)) continue
@@ -1307,6 +1312,17 @@ export const Plugin = {
     const watcherUnavailableText = (watcher: Watcher, message: string) =>
       `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) was disabled because it can no longer be run: ${message}. The standard stall check keeps watching the command.`
 
+    // Sends a watcher notice. A gone session or a lifecycle race (deletion, revert, compaction) just drops the
+    // notice; neither ends the tick, so the loop keeps watching.
+    const watchNotice = (watcher: Watcher, text: string, metadata: Record<string, unknown>) =>
+      sessions
+        .synthetic({ sessionID: watcher.sessionID, description: watcher.command, text, metadata })
+        .pipe(
+          Effect.catchTag("Session.NotFoundError", () => Effect.void),
+          Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
+          Effect.map(() => undefined),
+        )
+
     const watchTick = (watcher: Watcher) =>
       Effect.gen(function* () {
         const current = yield* shell.get(watcher.shellID).pipe(Effect.option)
@@ -1319,14 +1335,11 @@ export const Plugin = {
         const gate = yield* checkAllowed(current.value, watcher.check, watcher.invocation)
         if (!gate.allowed) {
           watchers.delete(watcher.shellID)
-          yield* sessions
-            .synthetic({
-              sessionID: watcher.sessionID,
-              description: watcher.command,
-              text: gate.denied ? watcherDeniedText(watcher) : watcherUnavailableText(watcher, gate.message),
-              metadata: { source: "shell-watcher", shellID: watcher.shellID, state: gate.denied ? "watcher-denied" : "watcher-unavailable" },
-            })
-            .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+          yield* watchNotice(
+            watcher,
+            gate.denied ? watcherDeniedText(watcher) : watcherUnavailableText(watcher, gate.message),
+            { source: "shell-watcher", shellID: watcher.shellID, state: gate.denied ? "watcher-denied" : "watcher-unavailable" },
+          )
           return
         }
         const run = yield* runCheck(current.value, watcher.check)
@@ -1334,14 +1347,7 @@ export const Plugin = {
           watcher.failures += 1
           if (watcher.failures < WATCH_MAX_FAILURES) return
           watchers.delete(watcher.shellID)
-          yield* sessions
-            .synthetic({
-              sessionID: watcher.sessionID,
-              description: watcher.command,
-              text: watcherFailedText(watcher, run.output),
-              metadata: { source: "shell-watcher", shellID: watcher.shellID, state: "watcher-failed" },
-            })
-            .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+          yield* watchNotice(watcher, watcherFailedText(watcher, run.output), { source: "shell-watcher", shellID: watcher.shellID, state: "watcher-failed" })
           return
         }
         watcher.failures = 0
@@ -1350,18 +1356,12 @@ export const Plugin = {
         if (state === watcher.lastState && detail === watcher.lastDetail) return
         watcher.lastState = state
         watcher.lastDetail = detail
-        yield* sessions
-          .synthetic({
-            sessionID: watcher.sessionID,
-            description: watcher.command,
-            text: watcherText(watcher, state, detail),
-            metadata: { source: "shell-watcher", shellID: watcher.shellID, state, detail },
-          })
-          .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+        yield* watchNotice(watcher, watcherText(watcher, state, detail), { source: "shell-watcher", shellID: watcher.shellID, state, detail })
       })
 
     // Ticks the check on its interval until the tick removes the watcher (the shell ended, or the check
-    // was quarantined), so the loop ends with the watcher.
+    // was quarantined), so the loop ends with the watcher. A tick that fails still frees the slot, so the shell
+    // can be re-armed.
     const watchLoop = (watcher: Watcher, interval: number) =>
       Effect.gen(function* () {
         while (true) {
@@ -1369,7 +1369,7 @@ export const Plugin = {
           if (!watchers.has(watcher.shellID)) return
           yield* Effect.sleep(interval)
         }
-      })
+      }).pipe(Effect.ensuring(Effect.sync(() => watchers.delete(watcher.shellID))))
 
     const watchExecute = (input: typeof WatchInput.Type, context: Tool.Context) =>
       Effect.gen(function* () {
