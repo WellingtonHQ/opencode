@@ -103,6 +103,8 @@ const permission = permissionLayer({
           : Effect.void,
       ),
     ),
+  // A tick asks the policy, never the user, so it is denied exactly when the arm-time assert would be.
+  allows: (input) => Effect.succeed(input.action !== denyAction),
 })
 
 const reset = () => {

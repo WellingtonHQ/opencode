@@ -1182,13 +1182,13 @@ export const Plugin = {
         ? `$env:OPENCODE_WATCH_LOG="${file}"; ${check}`
         : `OPENCODE_WATCH_LOG="${file}" ${check}`
 
-    // Clears the check command through the same permission path the shell tool uses for its own commands,
-    // so a session's shell deny rules reach a registered check the same way they reach a direct call.
-    const assertCheck = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+    // The check command's permission requests, built the same way the shell tool builds its own, so a session's
+    // shell rules reach a registered check the same way they reach a direct call.
+    const checkRequests = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
       Effect.gen(function* () {
         const workingDirectory = yield* currentWorkingDirectory
         const targetDir = yield* access.resolve({ path: target.cwd, base: workingDirectory, kind: "directory" })
-        const requests = yield* ShellPermissions.requests(access, {
+        return yield* ShellPermissions.requests(access, {
           command: watchCommand(target.shell, target.file, check),
           program: target.shell,
           target: targetDir,
@@ -1198,12 +1198,33 @@ export const Plugin = {
             return Permission.Policy.fromRules(agent?.permissions ?? [], session.permissions ?? [])
           }),
         })
+      })
+
+    // Prompts for the check at arm time, where a user is present to answer.
+    const assertCheck = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+      Effect.gen(function* () {
+        const requests = yield* checkRequests(target, check, inv)
         yield* Effect.forEach(
           requests,
           (request) => permission.assert({ ...request, ...Permission.invocation(inv) }),
           { discard: true },
         )
       })
+
+    // True only when the check is already permitted. A tick has no user to prompt, so an "ask" settles to a denial
+    // that ends the watcher instead of hanging the loop on a pending permission request.
+    const checkAllowed = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+      Effect.gen(function* () {
+        const requests = yield* checkRequests(target, check, inv)
+        const results = yield* Effect.forEach(
+          requests,
+          (request) => permission.allows({ ...request, ...Permission.invocation(inv) }),
+        )
+        return results.every((allowed) => allowed)
+      }).pipe(
+        Effect.exit,
+        Effect.map((exit) => (Exit.isFailure(exit) ? false : exit.value)),
+      )
 
     // Runs a check script once against a running shell and reads its state line. Any failure to run
     // the check counts as a failed check, so the runner itself never fails.
@@ -1242,9 +1263,9 @@ export const Plugin = {
           watchers.delete(watcher.shellID)
           return
         }
-        // A tick is not a tool execution, so a denial here ends the watcher instead of surfacing to a model.
-        const allowed = yield* assertCheck(current.value, watcher.check, watcher.invocation).pipe(Effect.exit)
-        if (Exit.isFailure(allowed)) {
+        // A tick has no user to prompt, so it proceeds only when the check is already permitted; an "ask" or a
+        // denial ends the watcher instead of hanging the loop on a pending permission request.
+        if (!(yield* checkAllowed(current.value, watcher.check, watcher.invocation))) {
           watchers.delete(watcher.shellID)
           yield* sessions
             .synthetic({
