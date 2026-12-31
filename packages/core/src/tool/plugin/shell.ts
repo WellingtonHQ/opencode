@@ -1251,7 +1251,8 @@ export const Plugin = {
         })
       })
 
-    // Prompts for the check at arm time, where a user is present to answer.
+    // Prompts for the check at arm time, where a user is present to answer, and returns the requests so the
+    // caller can tell a persistent approval from a one-time one.
     const assertCheck = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
       Effect.gen(function* () {
         const requests = yield* checkRequests(target, check, inv)
@@ -1260,6 +1261,7 @@ export const Plugin = {
           (request) => permission.assert({ ...request, ...Permission.invocation(inv) }),
           { discard: true },
         )
+        return requests
       })
 
     // Whether a tick may run the check. A tick has no user to prompt, so an "ask" settles to a denial that ends the
@@ -1416,7 +1418,7 @@ export const Plugin = {
           })
           // Outside the runner's exit blanket on purpose: a user decline must reach the execution boundary,
           // not count as a failed check.
-          yield* assertCheck(target, input.check, context)
+          const requests = yield* assertCheck(target, input.check, context)
           const first = yield* runCheck(target, input.check)
           if (!first.ok)
             return yield* Effect.fail(
@@ -1424,6 +1426,14 @@ export const Plugin = {
                 message: `The check script failed its first run, so it was not armed.${first.timedOut ? " It timed out after 10 seconds." : ""} Output: ${first.output.slice(0, 500) || "(none)"}`,
               }),
             )
+          // A one-time "allow" does not persist as a rule, so the first tick's `allows` would read it as a denial and
+          // end the watcher with "no longer permitted". Say so at arm time instead of dying on the first tick.
+          const persistent = (
+            yield* Effect.forEach(
+              requests,
+              (request) => permission.allows({ ...request, ...Permission.invocation(context) }),
+            )
+          ).every((allowed) => allowed)
           const interval = Math.max(1_000, input.interval ?? WATCH_DEFAULT_INTERVAL_MS)
           const watcher: Watcher = {
             shellID: target.id,
@@ -1446,8 +1456,11 @@ export const Plugin = {
             }),
           )
           const shown = shownCommand(target.command)
+          const oneTime = persistent
+            ? ""
+            : ` The check was approved for this run only, so this watcher stops after the next tick; approve it with "always" to keep watching.`
           return {
-            output: `The check script reports ${first.parsed.state}: ${first.parsed.detail}. Watching \`${shown}\` (shell ID: ${target.id}) every ${interval / 1_000} seconds; you will be told when it reports done, failed, stalled, or new progress.`,
+            output: `The check script reports ${first.parsed.state}: ${first.parsed.detail}. Watching \`${shown}\` (shell ID: ${target.id}) every ${interval / 1_000} seconds; you will be told when it reports done, failed, stalled, or new progress.${oneTime}`,
           }
         }).pipe(
           // A declined permission or a failed first check leaves the slot reserved; release it so the shell can

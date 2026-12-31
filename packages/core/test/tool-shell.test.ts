@@ -86,6 +86,7 @@ const sessionID = Session.ID.make("ses_shell_tool_test")
 const sessionModel = Model.Ref.make({ id: Model.ID.make("test"), providerID: Provider.ID.make("test") })
 const assertions: Permission.AssertInput[] = []
 let denyAction: string | undefined
+let onceAction: string | undefined
 let permissionDown = false
 let afterPermission = (_input: Permission.AssertInput): Effect.Effect<void> => Effect.void
 
@@ -105,17 +106,19 @@ const permission = permissionLayer({
           : Effect.void,
       ),
     ),
-  // A tick asks the policy, never the user, so it is denied exactly when the arm-time assert would be. When the
-  // policy itself cannot be reached, the tick's gate reports the check as unevaluable, not denied.
+  // A tick asks the policy, never the user, so it is denied exactly when the arm-time assert would be. A one-time
+  // approval (`onceAction`) is not a saved rule, so `allows` reads it as not permitted. When the policy itself cannot
+  // be reached, the tick's gate reports the check as unevaluable, not denied.
   allows: (input) =>
     permissionDown
       ? Effect.fail(new Session.NotFoundError({ sessionID: Session.ID.make("ses_policy_unreachable") }))
-      : Effect.succeed(input.action !== denyAction),
+      : Effect.succeed(input.action !== denyAction && input.action !== onceAction),
 })
 
 const reset = () => {
   assertions.length = 0
   denyAction = undefined
+  onceAction = undefined
   permissionDown = false
   afterPermission = () => Effect.void
 }
@@ -3611,6 +3614,27 @@ describe("ShellTool", () => {
           yield* Deferred.succeed(release, undefined)
           const firstResult = yield* Fiber.join(first)
           expect(firstResult.status).toBe("completed")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("tells the session a one-time approval will not keep the watcher alive", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-once-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          // The check's permission is approved once, not saved as a rule, so the first tick would read it as a denial.
+          onceAction = "shell"
+          const armed = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-once"))
+          expect(armed.status).toBe("completed")
+          expect(armed.output).toContain("approved for this run only")
           const shell = yield* Shell.Service
           yield* shell.stop(ID.make(shellID), "killed")
         }),
