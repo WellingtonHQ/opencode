@@ -3577,6 +3577,44 @@ describe("ShellTool", () => {
     }),
   )
 
+  watchIt.effect("rejects a parallel watch while the first is still arming", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-par-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          // Hold the first watch inside its permission prompt, after it has reserved the slot, so the second
+          // watch races it for the same shell.
+          const reached = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          afterPermission = (input) =>
+            input.action === "watch"
+              ? Effect.gen(function* () {
+                  yield* Deferred.succeed(reached, undefined)
+                  yield* Deferred.await(release)
+                })
+              : Effect.void
+          const first = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-par-1")).pipe(
+            Effect.forkScoped(),
+          )
+          yield* Deferred.await(reached)
+          const second = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-par-2"))
+          expect(second.status).toBe("error")
+          expect(JSON.stringify(second.error)).toContain("already watching")
+          // Let the first watch finish arming; it owns the slot now.
+          yield* Deferred.succeed(release, undefined)
+          const firstResult = yield* Fiber.join(first)
+          expect(firstResult.status).toBe("completed")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
   watchIt.effect("refuses to arm a progress check the session's shell rules deny", () =>
     withTempDir((tmp) => {
       reset()

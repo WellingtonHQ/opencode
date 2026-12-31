@@ -1165,8 +1165,11 @@ export const Plugin = {
         if (job === undefined) yield* shell.stop(data.shellID, "killed").pipe(Effect.ignore)
       })
 
-    // The progress checks the model armed with the `watch` tool, by watched shell ID.
-    const watchers = new Map<string, Watcher>()
+    // The progress checks the model armed with the `watch` tool, by watched shell ID. A slot is
+    // `"reserved"` from the moment a watch passes its guard until it finishes arming, so a parallel watch
+    // for the same shell is rejected while the first is still prompting for permission or running its
+    // first check, instead of both arming.
+    const watchers = new Map<string, Watcher | "reserved">()
     const WATCH_TIMEOUT_MS = 10_000
     const WATCH_DEFAULT_INTERVAL_MS = 90_000
     const WATCH_MAX_FAILURES = 3
@@ -1391,52 +1394,66 @@ export const Plugin = {
         const sessionID = target.metadata.sessionID
         if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID))
           return yield* Effect.fail(new ToolFailure({ message: `Shell command ${input.shellID} has no session to tell.` }))
-        // One watcher per shell: a second would overwrite the slot while the first loop keeps ticking.
+        // One watcher per shell: a second would overwrite the slot while the first loop keeps ticking. The slot
+        // is reserved the moment the guard passes, so a parallel watch is rejected while this one is still
+        // prompting for permission or running its first check, instead of both arming.
         if (watchers.has(target.id))
           return yield* Effect.fail(
             new ToolFailure({ message: `A progress check is already watching shell command ${target.id}.` }),
           )
-        yield* permission.assert({
-          action: "watch",
-          resources: [target.id],
-          save: ["*"],
-          ...Permission.invocation(context),
-        })
-        // Outside the runner's exit blanket on purpose: a user decline must reach the execution boundary,
-        // not count as a failed check.
-        yield* assertCheck(target, input.check, context)
-        const first = yield* runCheck(target, input.check)
-        if (!first.ok)
-          return yield* Effect.fail(
-            new ToolFailure({
-              message: `The check script failed its first run, so it was not armed.${first.timedOut ? " It timed out after 10 seconds." : ""} Output: ${first.output.slice(0, 500) || "(none)"}`,
+        watchers.set(target.id, "reserved")
+        const arm = Effect.gen(function* () {
+          yield* permission.assert({
+            action: "watch",
+            resources: [target.id],
+            save: ["*"],
+            ...Permission.invocation(context),
+          })
+          // Outside the runner's exit blanket on purpose: a user decline must reach the execution boundary,
+          // not count as a failed check.
+          yield* assertCheck(target, input.check, context)
+          const first = yield* runCheck(target, input.check)
+          if (!first.ok)
+            return yield* Effect.fail(
+              new ToolFailure({
+                message: `The check script failed its first run, so it was not armed.${first.timedOut ? " It timed out after 10 seconds." : ""} Output: ${first.output.slice(0, 500) || "(none)"}`,
+              }),
+            )
+          const interval = Math.max(1_000, input.interval ?? WATCH_DEFAULT_INTERVAL_MS)
+          const watcher: Watcher = {
+            shellID: target.id,
+            sessionID,
+            command: target.command,
+            file: target.file,
+            check: input.check,
+            invocation: { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id },
+            // Seeded from the first run, which the tool result already reported, so the session hears it once.
+            lastState: first.parsed.state,
+            lastDetail: first.parsed.detail,
+            failures: 0,
+          }
+          // Uninterruptible from registering the watcher to forking its loop, so an interrupt cannot leave the
+          // slot occupied with no live loop to free it.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              watchers.set(target.id, watcher)
+              yield* watchLoop(watcher, interval).pipe(Effect.forkDetach)
             }),
           )
-        const interval = Math.max(1_000, input.interval ?? WATCH_DEFAULT_INTERVAL_MS)
-        const watcher: Watcher = {
-          shellID: target.id,
-          sessionID,
-          command: target.command,
-          file: target.file,
-          check: input.check,
-          invocation: { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id },
-          // Seeded from the first run, which the tool result already reported, so the session hears it once.
-          lastState: first.parsed.state,
-          lastDetail: first.parsed.detail,
-          failures: 0,
-        }
-        // Uninterruptible from registering the watcher to forking its loop, so an interrupt cannot leave the slot
-        // occupied with no live loop to free it.
-        yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            watchers.set(target.id, watcher)
-            yield* watchLoop(watcher, interval).pipe(Effect.forkDetach)
-          }),
+          const shown = shownCommand(target.command)
+          return {
+            output: `The check script reports ${first.parsed.state}: ${first.parsed.detail}. Watching \`${shown}\` (shell ID: ${target.id}) every ${interval / 1_000} seconds; you will be told when it reports done, failed, stalled, or new progress.`,
+          }
+        }).pipe(
+          // A declined permission or a failed first check leaves the slot reserved; release it so the shell can
+          // be watched again. A finished arm holds the real watcher, so this is a no-op on success.
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (watchers.get(target.id) === "reserved") watchers.delete(target.id)
+            }),
+          ),
         )
-        const shown = shownCommand(target.command)
-        return {
-          output: `The check script reports ${first.parsed.state}: ${first.parsed.detail}. Watching \`${shown}\` (shell ID: ${target.id}) every ${interval / 1_000} seconds; you will be told when it reports done, failed, stalled, or new progress.`,
-        }
+        return yield* arm
       })
 
     // The JSON a durable call saves; a resumed one is checked before it is trusted.
