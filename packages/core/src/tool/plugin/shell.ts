@@ -424,8 +424,15 @@ const stallSweep = (
           baseline = { ...baseline, loopNotified: false, loopLine: undefined }
           baselines.set(info.id, baseline)
         }
+        // A loop is the same line 25 times, or the same line repeated enough to fill the tail: a long line (a JSON
+        // blob, a stack trace) can never reach 25 copies in 8192 bytes, so the count alone would miss it. The
+        // `(length + 1)` allowance covers the partial copy at the tail's start.
+        const looped =
+          tailInfo.repeat >= LOOP_REPEAT ||
+          (tailInfo.repeat > 1 &&
+            tailInfo.repeat * (tailInfo.lastLine.length + 1) >= STALL_TAIL_BYTES - (tailInfo.lastLine.length + 1))
         // A loop or a prompt already told about this episode; the plain stall notice would repeat it.
-        if (tailInfo.repeat >= LOOP_REPEAT && !baseline.loopNotified) {
+        if (looped && !baseline.loopNotified) {
           baseline = { ...baseline, loopNotified: true, loopLine: tailInfo.lastLine, notified: true }
           baselines.set(info.id, baseline)
           yield* wake(
