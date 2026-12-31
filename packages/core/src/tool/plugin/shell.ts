@@ -1425,8 +1425,14 @@ export const Plugin = {
           lastDetail: first.parsed.detail,
           failures: 0,
         }
-        watchers.set(target.id, watcher)
-        yield* watchLoop(watcher, interval).pipe(Effect.forkDetach)
+        // Uninterruptible from registering the watcher to forking its loop, so an interrupt cannot leave the slot
+        // occupied with no live loop to free it.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            watchers.set(target.id, watcher)
+            yield* watchLoop(watcher, interval).pipe(Effect.forkDetach)
+          }),
+        )
         const shown = shownCommand(target.command)
         return {
           output: `The check script reports ${first.parsed.state}: ${first.parsed.detail}. Watching \`${shown}\` (shell ID: ${target.id}) every ${interval / 1_000} seconds; you will be told when it reports done, failed, stalled, or new progress.`,
