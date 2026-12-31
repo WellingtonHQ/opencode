@@ -3187,14 +3187,17 @@ describe("ShellTool", () => {
     }),
   )
 
-  it.live("does not advertise the expect field while the shell_stall flag is off", () =>
+  it.live("does not advertise the expect field or the watch tool while the shell_stall flag is off", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
-          const info = (yield* registry.list()).find((tool) => tool.id === "shell")!
+          const tools = yield* registry.list()
+          const info = tools.find((tool) => tool.id === "shell")!
           // A promise the sweep never keeps would be advertised, so the field itself stays out of the input.
           expect("expect" in (info.input as { fields: Record<string, unknown> }).fields).toBe(false)
+          // The watch tool is registered only while the flag is on, so it is absent from the registry here.
+          expect(tools.some((tool) => tool.id === "watch")).toBe(false)
         }),
       )
     }),
