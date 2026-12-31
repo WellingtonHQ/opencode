@@ -411,6 +411,10 @@ const loopCommand = isWindows
 const longLineLoopCommand = isWindows
   ? `1..30 | ForEach-Object { "a" * 400 }; Start-Sleep -Seconds 60`
   : `for i in $(seq 30); do printf 'a%.0s' {1..400}; echo; done; sleep 60`
+// A multi-line block repeating: the last line never repeats consecutively, so only the distinct-line rule catches it.
+const blockLoopCommand = isWindows
+  ? "1..30 | ForEach-Object { 'line-a'; 'line-b' }; Start-Sleep -Seconds 60"
+  : "for i in $(seq 30); do echo 'line-a'; echo 'line-b'; done; sleep 60"
 const promptCommand = isWindows
   ? "Write-Output 'PS C:\\Users\\jwell>'; Start-Sleep -Seconds 60"
   : "printf 'PS C:\\\\Users\\\\jwell>\\n'; sleep 60"
@@ -3380,10 +3384,52 @@ describe("ShellTool", () => {
           )
           yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
           const notice = yield* Fiber.join(admitted)
+          // The 8192-byte tail cuts the 400-byte line partway, so the profile sees the full line plus one
+          // partial copy: two distinct lines, caught by the distinct-line rule as well as the tail-fill rule.
           expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
-            text: expect.stringContaining("repeated the same output line"),
+            text: expect.stringContaining("repeated the same 2 output lines"),
             description: longLineLoopCommand,
-            metadata: expect.objectContaining({ source: "shell", shellID, state: "loop" }),
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "loop", distinct: 2 }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("wakes the session when a background command repeats a multi-line block", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(
+            registry,
+            call({ command: blockLoopCommand, background: true }, "call-blockloop"),
+          )
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("repeated the same 2 output lines"),
+            description: blockLoopCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "loop", distinct: 2 }),
           })
           const shell = yield* Shell.Service
           yield* shell.stop(ID.make(shellID), "killed")

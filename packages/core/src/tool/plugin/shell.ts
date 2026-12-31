@@ -271,10 +271,14 @@ const stallText = (info: ShellSchema.Info, silentMs: number) => {
   ].join("\n\n")
 }
 
-const loopText = (info: ShellSchema.Info, line: string, count: number) => {
+const loopText = (info: ShellSchema.Info, line: string, count: number, distinct: number) => {
   const shownLine = line.length > 80 ? `${line.slice(0, 80)}…` : line
+  const what =
+    distinct <= 1
+      ? `repeated the same output line ${count} times: \`${shownLine}\``
+      : `repeated the same ${distinct} output lines over and over, ending with \`${shownLine}\``
   return [
-    `The background command \`${shownCommand(info.command)}\` (shell ID: ${info.id}) has repeated the same output line ${count} times: \`${shownLine}\`. It is still running.`,
+    `The background command \`${shownCommand(info.command)}\` (shell ID: ${info.id}) has ${what}. It is still running.`,
     `Read its output file at ${info.file} to see the context, then decide: stop the command if it is stuck, or act on what it printed.`,
   ].join("\n\n")
 }
@@ -312,18 +316,26 @@ export const effectiveStallThreshold = (growth: number[], threshold: number, min
 const isPromptLine = (line: string) =>
   /^\s*PS \S.*>$/u.test(line) || /^\S+@\S+:[^>]*\$$/u.test(line) || /^\s*[A-Za-z]:\\.*>$/u.test(line)
 
-// The last non-empty line of a tail and how many times it repeats at the end.
+// The tail's line profile: the last non-empty line and how many times it repeats at the end, plus the
+// total and distinct line counts and an order-independent signature of the line set. A loop is not only
+// one line repeated; it is also a multi-line block (a repeating error, a spinner) whose distinct lines
+// stay few, which the last-line count alone cannot see.
 const outputTail = (text: string) => {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0)
-  if (lines.length === 0) return { lastLine: undefined as string | undefined, repeat: 0 }
+  if (lines.length === 0)
+    return { lastLine: undefined as string | undefined, repeat: 0, totalLines: 0, distinctLines: 0, sig: "" }
   const last = lines[lines.length - 1]
   let repeat = 0
   for (let i = lines.length - 1; i >= 0 && lines[i] === last; i--) repeat++
-  return { lastLine: last, repeat }
+  const distinct = [...new Set(lines)]
+  const sig = distinct.sort().join("\n")
+  return { lastLine: last, repeat, totalLines: lines.length, distinctLines: distinct.length, sig }
 }
 
 const STALL_TAIL_BYTES = 8192
 const LOOP_REPEAT = 25
+// A tail of at least LOOP_REPEAT lines drawn from this few distinct lines is a repeating block, not real progress.
+const LOOP_DISTINCT_MAX = 4
 
 // What one running command's sweep keeps: output size, when it last grew, when the sweep first saw it,
 // its recent growth times, and which of this episode's notices already went out. New output resets
@@ -335,8 +347,9 @@ type StallBaseline = {
   notified: boolean
   growth: number[]
   loopNotified: boolean
-  // The line a loop notice was sent for; the episode stays open while the last line is still that one.
-  loopLine: string | undefined
+  // The signature of the line set a loop notice was sent for; the episode stays open while the tail's
+  // distinct lines are still that same set, so a multi-line block loop is reported once, not every sweep.
+  loopSig: string | undefined
   promptNotified: boolean
   expectNotified: boolean
 }
@@ -392,7 +405,7 @@ const stallSweep = (
           notified: false,
           growth: [now],
           loopNotified: false,
-          loopLine: undefined,
+          loopSig: undefined,
           promptNotified: false,
           expectNotified: false,
         })
@@ -405,9 +418,9 @@ const stallSweep = (
           seenAt: baseline.seenAt,
           notified: false,
           growth: [...baseline.growth, now].slice(-8),
-          // A repeated line that is still the same keeps its loop episode open; only a new line closes it.
+          // A repeating block whose line set is unchanged keeps its loop episode open; only new lines close it.
           loopNotified: baseline.loopNotified,
-          loopLine: baseline.loopLine,
+          loopSig: baseline.loopSig,
           promptNotified: false,
           expectNotified: baseline.expectNotified,
         }
@@ -419,27 +432,29 @@ const stallSweep = (
         .pipe(Effect.orElseSucceed(() => undefined))
       const tailInfo = tail === undefined ? undefined : outputTail(tail.output)
       if (tailInfo?.lastLine !== undefined) {
-        // The loop episode closes only when the last line changes, so an ongoing loop is reported once, not every sweep.
-        if (baseline.loopNotified && tailInfo.lastLine !== baseline.loopLine) {
-          baseline = { ...baseline, loopNotified: false, loopLine: undefined }
+        // The loop episode closes only when the tail's line set changes, so an ongoing loop (including a
+        // multi-line block whose last line keeps alternating) is reported once, not every sweep.
+        if (baseline.loopNotified && tailInfo.sig !== baseline.loopSig) {
+          baseline = { ...baseline, loopNotified: false, loopSig: undefined }
           baselines.set(info.id, baseline)
         }
-        // A loop is the same line 25 times, or the same line repeated enough to fill the tail: a long line (a JSON
-        // blob, a stack trace) can never reach 25 copies in 8192 bytes, so the count alone would miss it. The
-        // `(length + 1)` allowance covers the partial copy at the tail's start.
+        // A loop is a small set of lines repeating through the tail: one line 25 times, or a multi-line
+        // block (a repeating error, a spinner) whose distinct lines stay few. A long single line that
+        // fills the tail is a loop too, since it can never reach 25 copies in 8192 bytes; the `(length + 1)`
+        // allowance covers the partial copy at the tail's start.
         const looped =
-          tailInfo.repeat >= LOOP_REPEAT ||
+          (tailInfo.totalLines >= LOOP_REPEAT && tailInfo.distinctLines <= LOOP_DISTINCT_MAX) ||
           (tailInfo.repeat > 1 &&
             tailInfo.repeat * (tailInfo.lastLine.length + 1) >= STALL_TAIL_BYTES - (tailInfo.lastLine.length + 1))
         // A loop or a prompt already told about this episode; the plain stall notice would repeat it.
         if (looped && !baseline.loopNotified) {
-          baseline = { ...baseline, loopNotified: true, loopLine: tailInfo.lastLine, notified: true }
+          baseline = { ...baseline, loopNotified: true, loopSig: tailInfo.sig, notified: true }
           baselines.set(info.id, baseline)
           yield* wake(
             info,
             sessionID,
-            loopText(info, tailInfo.lastLine, tailInfo.repeat),
-            { source: "shell", shellID: info.id, state: "loop", repeats: tailInfo.repeat },
+            loopText(info, tailInfo.lastLine, tailInfo.repeat, tailInfo.distinctLines),
+            { source: "shell", shellID: info.id, state: "loop", repeats: tailInfo.repeat, distinct: tailInfo.distinctLines },
           )
           continue
         }
