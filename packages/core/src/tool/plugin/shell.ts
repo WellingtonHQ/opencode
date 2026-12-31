@@ -378,6 +378,9 @@ const stallSweep = (
       seen.add(info.id)
       const output = yield* shell.output(info.id, { cursor: 0, limit: 0 }).pipe(Effect.orElseSucceed(() => undefined))
       if (output === undefined) continue
+      // Reassigned as the sweep updates it: the stall, loop, and prompt checks below read the fields the growth
+      // and loop-episode updates just wrote (lastGrowth, notified, growth, loopNotified), so the value threads
+      // through the function instead of being rebuilt at each `baselines.set`.
       let baseline = baselines.get(info.id)
       if (baseline === undefined) {
         baselines.set(info.id, {
