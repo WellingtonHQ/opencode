@@ -35,6 +35,7 @@ import { SubagentTool } from "@opencode/core/tool/plugin/subagent"
 import { Tool } from "@opencode/core/tool"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
+import { Environments } from "@opencode/core/environments"
 import { FileAccess } from "@opencode/core/file-access"
 import { Flag } from "@opencode/core/flag"
 import { Model } from "@opencode/core/model"
@@ -68,6 +69,7 @@ const pluginSupervisor = makeLocationNode({
     Agent.node,
     Config.node,
     Environment.node,
+    Environments.node,
     FileAccess.node,
     Flag.node,
     Job.node,

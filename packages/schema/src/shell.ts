@@ -5,6 +5,7 @@ import { optional } from "./schema.js"
 import { ephemeral, inventory } from "./event.js"
 import { ascending } from "./identifier.js"
 import { NonNegativeInt, statics } from "./schema.js"
+import { Environment } from "./environment.js"
 
 const IDSchema = Schema.String.check(Schema.isStartingWith("sh_")).pipe(
   Schema.brand("Shell.ID"),
@@ -46,6 +47,8 @@ export const Info = Schema.Struct({
   shell: Schema.String,
   // Absolute path of the file capturing combined stdout/stderr. Page through it via `output`.
   file: Schema.String,
+  // The environment the command runs in, so a caller can act on it there; absent on values predating the field.
+  environment: optional(Environment.ID),
   pid: optional(NonNegativeInt),
   exit: optional(Schema.Finite),
   signal: optional(Schema.String),

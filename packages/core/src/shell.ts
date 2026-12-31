@@ -544,6 +544,8 @@ const makeRunPool = <E, Extra = {}>(options: {
           cwd: pipe.cwd,
           shell: stored.shell,
           file: pipe.outputPath,
+          // Persistent PTYs are local daemons, so their output always lives in the host environment.
+          environment: Environment.localID,
           ...(pipe.pid !== undefined ? { pid: pipe.pid } : {}),
           ...(exited?.exitCode !== undefined ? { exit: exited.exitCode } : {}),
           ...(exited?.signal !== undefined ? { signal: exited.signal } : {}),
@@ -973,6 +975,7 @@ const layer = () =>
           cwd: invocation.cwd,
           shell: invocation.shell,
           file,
+          environment: target.id,
           metadata: input.metadata ?? {},
           time: { started: Date.now() },
         }

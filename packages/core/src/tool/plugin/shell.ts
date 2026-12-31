@@ -16,13 +16,15 @@ import { Config } from "../../config.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { CodeModeTool } from "../../codemode/tool.js"
 import { Environment } from "../../environment/index.js"
+import { EnvironmentPath } from "../../environment/path.js"
+import { Environments } from "../../environments.js"
 import { Flag } from "../../flag.js"
 import { Job } from "../../job.js"
 import { FileAccess } from "../../file-access.js"
 import { Machine } from "../../machine/index.js"
 import { Permission } from "../../permission.js"
 import { RipgrepBinary } from "../../ripgrep/binary.js"
-import { NonNegativeInt } from "../../schema.js"
+import { AbsolutePath, NonNegativeInt, PositiveInt } from "../../schema.js"
 import { Session } from "../../session.js"
 import { SessionMessage } from "../../session/message.js"
 import { SessionSchema } from "../../session/schema.js"
@@ -48,6 +50,12 @@ export const StallSweep = Context.Reference<Duration.Input>("@opencode/ShellTool
 export const StallThreshold = Context.Reference<Duration.Input>("@opencode/ShellTool/StallThreshold", {
   defaultValue: () => Duration.minutes(20),
 })
+// The floor of silence before a chatty command's own cadence can be called a stall.
+export const StallMinSilence = Context.Reference<Duration.Input>("@opencode/ShellTool/StallMinSilence", {
+  defaultValue: () => Duration.minutes(1),
+})
+// How many times a command's own output cadence it may go quiet before the cadence, not the threshold, judges it.
+const STALL_CADENCE_FACTOR = 10
 // How long a call the user interrupted waits for its stopped command to exit before settling with the output so far.
 const INTERRUPT_WAIT = "500 millis"
 
@@ -88,28 +96,53 @@ const withPersistent = <Fields extends Schema.Struct.Fields>(base: Schema.Struct
   Schema.Struct({ ...base.fields, ...ShellPersistent.inputFields })
 
 // The stall notice is only promised while the sweep is enabled: a build with the flag off never sends
-// one, so the description must not promise one.
+// one, so the description must not promise one, and the expect field that feeds it is not advertised.
+const shellFields = (stall: boolean) => ({
+  command: Schema.String.annotate({ description: "Shell command string to execute" }),
+  workdir: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
+  }),
+  timeout: Schema.optionalKey(NonNegativeInt).annotate({
+    description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
+  }),
+  background: Schema.optionalKey(Schema.Boolean).annotate({
+    description: `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${
+      stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
+    } DO NOT poll for completion.`,
+  }),
+})
+// Positive, so an expectation of zero cannot fire the over-expected check on the first sweep.
+const expectField = Schema.optionalKey(PositiveInt).annotate({
+  description:
+    "The duration in milliseconds you expect the command to take. You will be told if it is still running after twice that long.",
+})
+
 const input = (stall = false, persistent = false) => {
-  const stallNotice = stall ? " If it stops producing output for a while, you will be told it has stalled." : ""
-  const base = Schema.Struct({
-    command: Schema.String.annotate({ description: "Shell command string to execute" }),
-    workdir: Schema.optionalKey(Schema.String).annotate({
-      description:
-        "Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead.",
-    }),
-    timeout: Schema.optionalKey(NonNegativeInt).annotate({
-      description: `Optional timeout in milliseconds. The foreground wait defaults to ${DEFAULT_TIMEOUT_MS} and is capped at ${MAX_TIMEOUT_MS} (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command.`,
-    }),
-    background: Schema.optionalKey(Schema.Boolean).annotate({
-      description: `Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes.${stallNotice} DO NOT poll for completion.`,
-    }),
-  })
+  const base = stall ? Schema.Struct({ ...shellFields(stall), expect: expectField }) : Schema.Struct(shellFields(stall))
   return persistent ? withPersistent(base) : base
 }
 
-export const Input = input()
+// The executor's input: the superset that includes the stall-only field.
+export const Input = Schema.Struct({ ...shellFields(true), expect: expectField })
 
-const CodeModeInput = Schema.Struct(Struct.omit(Input.fields, ["timeout", "background"]))
+// The progress-check tool's input: a script the model writes for one running background command.
+export const WatchInput = Schema.Struct({
+  shellID: Schema.String.annotate({
+    description: "The shell ID of the background command to watch, from the shell result's metadata.",
+  }),
+  check: Schema.String.annotate({
+    description:
+      "A shell command that checks the watched command's progress. The watched command's output file path is in the OPENCODE_WATCH_LOG environment variable. It must print one line: progress, done, failed, or stalled, followed by a detail. It is run once before arming and must succeed within 10 seconds.",
+  }),
+  interval: Schema.optionalKey(NonNegativeInt).annotate({
+    description: "Milliseconds between checks. Defaults to 90000.",
+  }),
+})
+
+// Code Mode never backgrounds, so the stall-only field stays out of its input.
+const codeModeBase = Schema.Struct(shellFields(false))
+const CodeModeInput = Schema.Struct(Struct.omit(codeModeBase.fields, ["timeout", "background"]))
 
 const CodeModeTimeoutInput = Schema.Struct({
   ...CodeModeInput.fields,
@@ -210,8 +243,7 @@ const toolResult = (output: Output, timeout?: number, structured = output) => {
 // The error a Code Mode or automation call throws once its timeout stopped the command.
 // Only codemode_shell_timeout caps the timeout, so only then does the message name the maximum.
 const timedOut = (command: string, timeout: number, output: Output, capped: boolean) => {
-  const line = command.trim().split("\n")[0] ?? ""
-  const shown = line.length > 80 ? `${line.slice(0, 80)}…` : line
+  const shown = shownCommand(command)
   return [
     !capped
       ? `\`${shown}\` was stopped at its ${timeout / 1_000}-second timeout. If it needs longer, pass a larger timeout.`
@@ -223,35 +255,123 @@ const timedOut = (command: string, timeout: number, output: Output, capped: bool
   ].join("\n\n")
 }
 
+// The first line of a command, truncated, as the notices quote it.
+const shownCommand = (command: string) => {
+  const line = command.trim().split("\n")[0] ?? ""
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line
+}
+
 // What the session hears when a command goes quiet: the command, its shell ID, how long it has been
 // silent, and where its output so far lives, so the agent can act instead of waiting on nothing.
 const stallText = (info: ShellSchema.Info, silentMs: number) => {
-  const line = info.command.trim().split("\n")[0] ?? ""
-  const shown = line.length > 80 ? `${line.slice(0, 80)}…` : line
   const minutes = Math.max(1, Math.round(silentMs / 60_000))
   return [
-    `The background command \`${shown}\` (shell ID: ${info.id}) has produced no output for ${minutes} minutes. It is still running.`,
+    `The background command \`${shownCommand(info.command)}\` (shell ID: ${info.id}) has produced no output for ${minutes} minutes. It is still running.`,
     `Read its output file at ${info.file} to see what it has printed so far, then decide: keep waiting, stop the command, or act on what it printed. If it is stuck, stop it and report the output so far instead of waiting for it.`,
   ].join("\n\n")
 }
 
-// Wakes the session that started a command when its output stops growing, so a silent command cannot run for
-// hours unnoticed. One notice per stall episode; new output resets it. Module-level, like the notify function,
-// so the session module's self-referential Handle type resolves outside the plugin's own inference.
+const loopText = (info: ShellSchema.Info, line: string, count: number) => {
+  const shownLine = line.length > 80 ? `${line.slice(0, 80)}…` : line
+  return [
+    `The background command \`${shownCommand(info.command)}\` (shell ID: ${info.id}) has repeated the same output line ${count} times: \`${shownLine}\`. It is still running.`,
+    `Read its output file at ${info.file} to see the context, then decide: stop the command if it is stuck, or act on what it printed.`,
+  ].join("\n\n")
+}
+
+const promptText = (info: ShellSchema.Info, silentMs: number) => {
+  const minutes = Math.max(1, Math.round(silentMs / 60_000))
+  return [
+    `The background command \`${shownCommand(info.command)}\` (shell ID: ${info.id}) has ended and its shell is sitting at an interactive prompt, silent for ${minutes} minutes. No input is coming, so nothing more will run there.`,
+    `Read its output file at ${info.file} to see what ran, then stop the shell and act on the result.`,
+  ].join("\n\n")
+}
+
+const expectText = (info: ShellSchema.Info, ranMs: number, expectMs: number) => {
+  const ran = Math.max(1, Math.round(ranMs / 60_000))
+  const expected = Math.max(1, Math.round(expectMs / 60_000))
+  return [
+    `The background command \`${shownCommand(info.command)}\` (shell ID: ${info.id}) has been running for ${ran} minutes, about twice the ${expected} minutes you expected. It is still running.`,
+    `Read its output file at ${info.file} to check its progress, then decide: keep waiting, stop the command, or act on what it printed.`,
+  ].join("\n\n")
+}
+
+// The silence that makes a running command stall-worthy. A command that has grown on at least three
+// sweeps is judged against its own cadence: ten times the median gap between its growth, floored by
+// the minimum silence and capped by the threshold. A quiet command keeps the full threshold.
+export const effectiveStallThreshold = (growth: number[], threshold: number, minSilence: number): number => {
+  if (growth.length < 3) return threshold
+  const gaps = growth.slice(1).map((t, i) => t - growth[i])
+  gaps.sort((a, b) => a - b)
+  const cadence = gaps[gaps.length >> 1]
+  return Math.min(threshold, Math.max(minSilence, STALL_CADENCE_FACTOR * cadence))
+}
+
+// A shell prompt left as the last line: the command ended (or never started) and the shell is now
+// waiting for input that will never arrive, as when a script is piped into a remote shell.
+const isPromptLine = (line: string) =>
+  /^\s*PS \S.*>$/u.test(line) || /^\S+@\S+:[^>]*\$$/u.test(line) || /^\s*[A-Za-z]:\\.*>$/u.test(line)
+
+// The last non-empty line of a tail and how many times it repeats at the end.
+const outputTail = (text: string) => {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0)
+  if (lines.length === 0) return { lastLine: undefined as string | undefined, repeat: 0 }
+  const last = lines[lines.length - 1]
+  let repeat = 0
+  for (let i = lines.length - 1; i >= 0 && lines[i] === last; i--) repeat++
+  return { lastLine: last, repeat }
+}
+
+const STALL_TAIL_BYTES = 8192
+const LOOP_REPEAT = 25
+
+// What one running command's sweep keeps: output size, when it last grew, when the sweep first saw it,
+// its recent growth times, and which of this episode's notices already went out. New output resets
+// the episode. The first-saw time stands in for the start time, within one sweep interval of it.
+type StallBaseline = {
+  size: number
+  lastGrowth: number
+  seenAt: number
+  notified: boolean
+  growth: number[]
+  loopNotified: boolean
+  // The line a loop notice was sent for; the episode stays open while the last line is still that one.
+  loopLine: string | undefined
+  promptNotified: boolean
+  expectNotified: boolean
+}
+
+// Wakes the session that started a command when it needs attention: its output stops growing, it
+// repeats the same line, its shell sits at an interactive prompt, or it runs past twice its expected
+// duration. One notice per check per episode; new output resets it. Module-level, like the notify
+// function, so the session module's self-referential Handle type resolves outside the plugin's own inference.
 const stallSweep = (
   flags: Flag.Interface,
   config: Config.Interface,
   shell: Shell.Interface,
   sessions: Pick<Session.Interface, "synthetic">,
-  baselines: Map<string, { size: number; lastGrowth: number; notified: boolean }>,
-): Effect.Effect<void, Session.SyntheticConflictError, never> =>
+  baselines: Map<string, StallBaseline>,
+): Effect.Effect<void, never, never> =>
   Effect.gen(function* () {
     if (!(yield* flags.enabled("shell_stall"))) return
     const configured = Config.latest(yield* config.entries(), "experimental")?.shell_stall_timeout
     const threshold = Duration.toMillis(configured ?? (yield* StallThreshold))
+    const minSilence = Duration.toMillis(yield* StallMinSilence)
     const now = yield* Clock.currentTimeMillis
     const running = yield* shell.list()
     const seen = new Set<string>()
+    const wake = (info: ShellSchema.Info, sessionID: SessionSchema.ID, text: string, metadata: Record<string, unknown>) =>
+      sessions
+        .synthetic({ sessionID, description: info.command, text, metadata })
+        // A gone session or a lifecycle race (deletion, revert, compaction) just ends this notice; neither stops the
+        // sweep, which runs on a schedule for the life of the process.
+        .pipe(
+          Effect.catchTag("Session.NotFoundError", () => Effect.void),
+          Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
+          Effect.map(() => undefined),
+        )
+    // Watches every running shell, foreground and background, matching the pre-existing stall sweep. A foreground
+    // command's notice is enqueued while the model is blocked on the call, so it is delivered once that call returns.
     for (const info of running) {
       const sessionID = info.metadata.sessionID
       if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID)) continue
@@ -260,25 +380,100 @@ const stallSweep = (
       seen.add(info.id)
       const output = yield* shell.output(info.id, { cursor: 0, limit: 0 }).pipe(Effect.orElseSucceed(() => undefined))
       if (output === undefined) continue
-      const baseline = baselines.get(info.id)
-      if (baseline === undefined || output.size > baseline.size) {
-        baselines.set(info.id, { size: output.size, lastGrowth: now, notified: false })
+      // Reassigned as the sweep updates it: the stall, loop, and prompt checks below read the fields the growth
+      // and loop-episode updates just wrote (lastGrowth, notified, growth, loopNotified), so the value threads
+      // through the function instead of being rebuilt at each `baselines.set`.
+      let baseline = baselines.get(info.id)
+      if (baseline === undefined) {
+        baselines.set(info.id, {
+          size: output.size,
+          lastGrowth: now,
+          seenAt: now,
+          notified: false,
+          growth: [now],
+          loopNotified: false,
+          loopLine: undefined,
+          promptNotified: false,
+          expectNotified: false,
+        })
         continue
       }
-      if (baseline.notified) continue
+      if (output.size > baseline.size) {
+        baseline = {
+          size: output.size,
+          lastGrowth: now,
+          seenAt: baseline.seenAt,
+          notified: false,
+          growth: [...baseline.growth, now].slice(-8),
+          // A repeated line that is still the same keeps its loop episode open; only a new line closes it.
+          loopNotified: baseline.loopNotified,
+          loopLine: baseline.loopLine,
+          promptNotified: false,
+          expectNotified: baseline.expectNotified,
+        }
+        baselines.set(info.id, baseline)
+      }
       const silent = now - baseline.lastGrowth
-      if (silent < threshold) continue
-      baselines.set(info.id, { ...baseline, notified: true })
-      // A session deleted while its command ran has no one left to tell.
-      yield* sessions
-        .synthetic({
+      const tail = yield* shell
+        .output(info.id, { cursor: Math.max(0, output.size - STALL_TAIL_BYTES), limit: STALL_TAIL_BYTES })
+        .pipe(Effect.orElseSucceed(() => undefined))
+      const tailInfo = tail === undefined ? undefined : outputTail(tail.output)
+      if (tailInfo?.lastLine !== undefined) {
+        // The loop episode closes only when the last line changes, so an ongoing loop is reported once, not every sweep.
+        if (baseline.loopNotified && tailInfo.lastLine !== baseline.loopLine) {
+          baseline = { ...baseline, loopNotified: false, loopLine: undefined }
+          baselines.set(info.id, baseline)
+        }
+        // A loop is the same line 25 times, or the same line repeated enough to fill the tail: a long line (a JSON
+        // blob, a stack trace) can never reach 25 copies in 8192 bytes, so the count alone would miss it. The
+        // `(length + 1)` allowance covers the partial copy at the tail's start.
+        const looped =
+          tailInfo.repeat >= LOOP_REPEAT ||
+          (tailInfo.repeat > 1 &&
+            tailInfo.repeat * (tailInfo.lastLine.length + 1) >= STALL_TAIL_BYTES - (tailInfo.lastLine.length + 1))
+        // A loop or a prompt already told about this episode; the plain stall notice would repeat it.
+        if (looped && !baseline.loopNotified) {
+          baseline = { ...baseline, loopNotified: true, loopLine: tailInfo.lastLine, notified: true }
+          baselines.set(info.id, baseline)
+          yield* wake(
+            info,
+            sessionID,
+            loopText(info, tailInfo.lastLine, tailInfo.repeat),
+            { source: "shell", shellID: info.id, state: "loop", repeats: tailInfo.repeat },
+          )
+          continue
+        }
+        if (isPromptLine(tailInfo.lastLine) && silent >= minSilence && !baseline.promptNotified) {
+          baselines.set(info.id, { ...baseline, promptNotified: true, notified: true })
+          yield* wake(
+            info,
+            sessionID,
+            promptText(info, silent),
+            { source: "shell", shellID: info.id, state: "prompt-idle", silentMs: silent },
+          )
+          continue
+        }
+      }
+      const expectMs = typeof info.metadata.expectMs === "number" ? info.metadata.expectMs : undefined
+      const ran = now - baseline.seenAt
+      if (expectMs !== undefined && !baseline.expectNotified && ran >= 2 * expectMs) {
+        baselines.set(info.id, { ...baseline, expectNotified: true })
+        yield* wake(
+          info,
           sessionID,
-          description: info.command,
-          text: stallText(info, silent),
-          metadata: { source: "shell", shellID: info.id, state: "stalled", silentMinutes: Math.round(silent / 60_000) },
-        })
-        // The synthetic result is a payload object, not void; mapping it away keeps the sweep's return type void.
-      .pipe(Effect.catchTag("Session.NotFoundError", () => Effect.void), Effect.map(() => undefined))
+          expectText(info, ran, expectMs),
+          { source: "shell", shellID: info.id, state: "over-expected", ranMs: ran, expectMs },
+        )
+      }
+      if (silent >= effectiveStallThreshold(baseline.growth, threshold, minSilence) && !baseline.notified) {
+        baselines.set(info.id, { ...baseline, notified: true })
+        yield* wake(
+          info,
+          sessionID,
+          stallText(info, silent),
+          { source: "shell", shellID: info.id, state: "stalled", silentMinutes: Math.round(silent / 60_000) },
+        )
+      }
     }
     for (const id of [...baselines.keys()]) if (!seen.has(id)) baselines.delete(id)
   })
@@ -506,6 +701,7 @@ export const Plugin = {
     const flags = yield* Flag.Service
     const ripgrep = yield* RipgrepBinary.Service
     const config = yield* Config.Service
+    const environments = yield* Environments.Service
 
     const isPairedMachine = (target: FileAccess.Target) =>
       target.machine !== undefined && !Workspace.isID(target.machine)
@@ -719,6 +915,7 @@ export const Plugin = {
                   callID: (yield* CodeModeTool.Parent) ?? context.id,
                   ...(background ? { background: true } : {}),
                   ...(persistent ? ShellPersistent.marked : {}),
+                  ...(typeof input.expect === "number" ? { expectMs: input.expect } : {}),
                 },
                 waited: timeoutBackgrounds,
                 // Keep the finished shell until the call settles (across a restart or for a Code Mode re-read).
@@ -980,6 +1177,316 @@ export const Plugin = {
         if (job === undefined) yield* shell.stop(data.shellID, "killed").pipe(Effect.ignore)
       })
 
+    // The progress checks the model armed with the `watch` tool, by watched shell ID. A slot is
+    // `"reserved"` from the moment a watch passes its guard until it finishes arming, so a parallel watch
+    // for the same shell is rejected while the first is still prompting for permission or running its
+    // first check, instead of both arming.
+    const watchers = new Map<string, Watcher | "reserved">()
+    const WATCH_TIMEOUT_MS = 10_000
+    const WATCH_DEFAULT_INTERVAL_MS = 90_000
+    const WATCH_MAX_FAILURES = 3
+    type Watcher = {
+      readonly shellID: ShellSchema.ID
+      readonly sessionID: SessionSchema.ID
+      readonly command: string
+      readonly file: string
+      readonly check: string
+      // The requester fields the check's permission asserts use on every tick; a tick has no tool context of its own.
+      readonly invocation: Pick<Tool.Context, "sessionID" | "agent" | "messageID" | "id">
+      lastState: "progress" | "done" | "failed" | "stalled" | undefined
+      lastDetail: string | undefined
+      failures: number
+    }
+    type CheckRun =
+      | { readonly ok: true; readonly parsed: { readonly state: "progress" | "done" | "failed" | "stalled"; readonly detail: string } }
+      | { readonly ok: false; readonly output: string; readonly timedOut?: true }
+
+    // Whether a tick may run the check: allowed, denied by the session's policy, or unevaluable because the
+    // environment or cwd it needs is gone. Only a policy denial reads as "no longer permitted".
+    type CheckGate =
+      | { readonly allowed: true }
+      | { readonly allowed: false; readonly denied: true }
+      | { readonly allowed: false; readonly denied: false; readonly message: string }
+
+    // The first non-empty line of a check's output, as its state and detail.
+    const watchParse = (output: string) => {
+      const line = output.split(/\r?\n/).map((item) => item.trim()).find((item) => item.length > 0)
+      if (line === undefined) return undefined
+      const match = /^(progress|done|failed|stalled) (.*)$/.exec(line)
+      if (match === null || match[2].trim().length === 0) return undefined
+      return { state: match[1] as "progress" | "done" | "failed" | "stalled", detail: match[2].trim() }
+    }
+
+    // The check script's command, with the watched output file's path handed to it as an environment variable.
+    const watchCommand = (shellName: string, file: string, check: string) =>
+      /pwsh|powershell|cmd/iu.test(shellName)
+        ? `$env:OPENCODE_WATCH_LOG="${file}"; ${check}`
+        : `OPENCODE_WATCH_LOG="${file}" ${check}`
+
+    // The environment the watched shell runs in, so the check can run and resolve paths there; local when the
+    // field predates it.
+    const environmentFor = (target: ShellSchema.Info) => environments.get(target.environment ?? Environment.localID)
+
+    // The output file's path as it exists in the watched shell's environment. For a shell outside the Location's
+    // environment the stored path is formatted `env:path`, which only resolves on this host, so the check script
+    // needs the raw path that lives on the machine where the command runs.
+    const watchLogPath = (target: ShellSchema.Info, env: { id: Environment.ID }) => {
+      const parsed = EnvironmentPath.parse(target.file)
+      return parsed !== undefined && parsed.environment === env.id ? parsed.path : target.file
+    }
+
+    // The check command's permission requests, built the same way the shell tool builds its own, so a session's
+    // shell rules reach a registered check the same way they reach a direct call.
+    const checkRequests = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+      Effect.gen(function* () {
+        const targetEnv = yield* environmentFor(target)
+        const targetDir = yield* access.resolve({
+          path: target.cwd,
+          // The cwd was written in the watched shell's environment, so it resolves there, not in the Location's.
+          base: { absolute: AbsolutePath.make(target.cwd), environment: { id: targetEnv.id } },
+          kind: "directory",
+        })
+        return yield* ShellPermissions.requests(access, {
+          command: watchCommand(target.shell, watchLogPath(target, targetEnv), check),
+          program: target.shell,
+          target: targetDir,
+          policy: Effect.gen(function* () {
+            const session = yield* sessions.get(inv.sessionID)
+            const agent = yield* agents.resolve(inv.agent)
+            return Permission.Policy.fromRules(agent?.permissions ?? [], session.permissions ?? [])
+          }),
+        })
+      })
+
+    // Prompts for the check at arm time, where a user is present to answer, and returns the requests so the
+    // caller can tell a persistent approval from a one-time one.
+    const assertCheck = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]) =>
+      Effect.gen(function* () {
+        const requests = yield* checkRequests(target, check, inv)
+        yield* Effect.forEach(
+          requests,
+          (request) => permission.assert({ ...request, ...Permission.invocation(inv) }),
+          { discard: true },
+        )
+        return requests
+      })
+
+    // Whether a tick may run the check. A tick has no user to prompt, so an "ask" settles to a denial that ends the
+    // watcher instead of hanging the loop on a pending permission request. A failure to resolve the environment or
+    // cwd is not a denial: it reports the reason so the notice does not blame the session's policy.
+    const checkAllowed = (target: ShellSchema.Info, check: string, inv: Watcher["invocation"]): Effect.Effect<CheckGate> =>
+      Effect.gen(function* () {
+        const requests = yield* checkRequests(target, check, inv)
+        const results = yield* Effect.forEach(
+          requests,
+          (request) => permission.allows({ ...request, ...Permission.invocation(inv) }),
+        )
+        return results.every((allowed) => allowed) ? { allowed: true as const } : { allowed: false as const, denied: true as const }
+      }).pipe(
+        Effect.exit,
+        Effect.map((exit) => {
+          if (Exit.isSuccess(exit)) return exit.value
+          // The failure is a reason the check could not be evaluated (the environment or cwd it needs is gone), not a
+          // denial by the session's policy.
+          const failure = Exit.findErrorOption(exit)
+          const message = Option.isSome(failure) ? (failure.value as { message?: string }).message : undefined
+          return { allowed: false as const, denied: false as const, message: message ?? "the check could not be evaluated" }
+        }),
+      )
+
+    // Runs a check script once against a running shell and reads its state line. Any failure to run
+    // the check counts as a failed check, so the runner itself never fails.
+    const runCheck = (target: ShellSchema.Info, check: string): Effect.Effect<CheckRun, never, never> =>
+      Effect.gen(function* () {
+        // Runs in the watched shell's environment, so its cwd and output file resolve where the command lives.
+        const targetEnv = yield* environmentFor(target)
+        const info = yield* shell.create({
+          command: watchCommand(target.shell, watchLogPath(target, targetEnv), check),
+          cwd: target.cwd,
+          timeout: WATCH_TIMEOUT_MS,
+          shell: target.shell,
+          environment: targetEnv,
+          metadata: { sessionID: target.metadata.sessionID, watcher: true },
+        })
+        const result = yield* shell.result(info)
+        yield* shell.release(info.id).pipe(Effect.ignore)
+        const output = result.capture?.output ?? ""
+        const parsed = watchParse(output)
+        if (result.info.exit !== 0 || parsed === undefined)
+          return { ok: false as const, output, ...(result.info.status === "timeout" ? { timedOut: true as const } : {}) }
+        return { ok: true as const, parsed }
+      }).pipe(
+        Effect.exit,
+        Effect.map((exit) => (Exit.isFailure(exit) ? { ok: false as const, output: "the check command could not be run" } : exit.value)),
+      )
+
+    const watcherText = (watcher: Watcher, state: string, detail: string) =>
+      `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) reports ${state}: ${detail}. Read its output file at ${watcher.file} for context, and act on the result.`
+    const watcherFailedText = (watcher: Watcher, output: string) =>
+      `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) failed ${WATCH_MAX_FAILURES} checks in a row, so it is disabled. Last output: ${output.slice(0, 300) || "(none)"}. The standard stall check keeps watching the command.`
+    const watcherDeniedText = (watcher: Watcher) =>
+      `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) was disabled because its command is no longer permitted by the session. The standard stall check keeps watching the command.`
+    const watcherUnavailableText = (watcher: Watcher, message: string) =>
+      `The progress check for \`${shownCommand(watcher.command)}\` (shell ID: ${watcher.shellID}) was disabled because it can no longer be run: ${message}. The standard stall check keeps watching the command.`
+
+    // Sends a watcher notice. A gone session or a lifecycle race (deletion, revert, compaction) just drops the
+    // notice; neither ends the tick, so the loop keeps watching.
+    const watchNotice = (watcher: Watcher, text: string, metadata: Record<string, unknown>) =>
+      sessions
+        .synthetic({ sessionID: watcher.sessionID, description: watcher.command, text, metadata })
+        .pipe(
+          Effect.catchTag("Session.NotFoundError", () => Effect.void),
+          Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
+          Effect.map(() => undefined),
+        )
+
+    // Frees this watcher's slot only if it is still this watcher's: a slot re-armed by a new watch belongs to that
+    // watch, and deleting it would free the live watcher's slot out from under it.
+    const releaseSlot = (watcher: Watcher) => {
+      if (watchers.get(watcher.shellID) === watcher) watchers.delete(watcher.shellID)
+    }
+
+    const watchTick = (watcher: Watcher) =>
+      Effect.gen(function* () {
+        const current = yield* shell.get(watcher.shellID).pipe(Effect.option)
+        if (Option.isNone(current) || current.value.status !== "running") {
+          releaseSlot(watcher)
+          return
+        }
+        // A tick has no user to prompt, so it proceeds only when the check is already permitted; an "ask" or a
+        // denial ends the watcher instead of hanging the loop on a pending permission request.
+        const gate = yield* checkAllowed(current.value, watcher.check, watcher.invocation)
+        if (!gate.allowed) {
+          releaseSlot(watcher)
+          yield* watchNotice(
+            watcher,
+            gate.denied ? watcherDeniedText(watcher) : watcherUnavailableText(watcher, gate.message),
+            { source: "shell-watcher", shellID: watcher.shellID, state: gate.denied ? "watcher-denied" : "watcher-unavailable" },
+          )
+          return
+        }
+        const run = yield* runCheck(current.value, watcher.check)
+        if (!run.ok) {
+          watcher.failures += 1
+          if (watcher.failures < WATCH_MAX_FAILURES) return
+          releaseSlot(watcher)
+          yield* watchNotice(watcher, watcherFailedText(watcher, run.output), { source: "shell-watcher", shellID: watcher.shellID, state: "watcher-failed" })
+          return
+        }
+        watcher.failures = 0
+        const { state, detail } = run.parsed
+        // The same state with the same detail, from the first run or an earlier tick, is not news.
+        if (state === watcher.lastState && detail === watcher.lastDetail) return
+        watcher.lastState = state
+        watcher.lastDetail = detail
+        yield* watchNotice(watcher, watcherText(watcher, state, detail), { source: "shell-watcher", shellID: watcher.shellID, state, detail })
+      })
+
+    // Ticks the check on its interval until the tick removes the watcher (the shell ended, or the check
+    // was quarantined), so the loop ends with the watcher. A tick that fails still frees the slot, so the shell
+    // can be re-armed.
+    const watchLoop = (watcher: Watcher, interval: number) =>
+      Effect.gen(function* () {
+        while (true) {
+          // Arming already ran the check and reported its state, so the loop waits a full interval before ticking again.
+          yield* Effect.sleep(interval)
+          yield* watchTick(watcher)
+          if (watchers.get(watcher.shellID) !== watcher) return
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => releaseSlot(watcher))))
+
+    const watchExecute = (input: typeof WatchInput.Type, context: Tool.Context) =>
+      Effect.gen(function* () {
+        if (!(yield* flags.enabled("shell_stall")))
+          return yield* Effect.fail(new ToolFailure({ message: "Progress checking is disabled while the shell_stall flag is off." }))
+        // Validated before `ID.make`, which throws on a malformed value: a bad model input is a ToolFailure, not a defect.
+        if (!Schema.is(ID)(input.shellID))
+          return yield* Effect.fail(new ToolFailure({ message: `Invalid shell ID: ${input.shellID}.` }))
+        const target = yield* shell.get(input.shellID).pipe(
+          Effect.catchTag("Shell.NotFoundError", () =>
+            Effect.fail(new ToolFailure({ message: `No shell command ${input.shellID} is known to this server.` })),
+          ),
+        )
+        if (target.status !== "running")
+          return yield* Effect.fail(
+            new ToolFailure({ message: `Shell command ${input.shellID} is not running (status: ${target.status}).` }),
+          )
+        const sessionID = target.metadata.sessionID
+        if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID))
+          return yield* Effect.fail(new ToolFailure({ message: `Shell command ${input.shellID} has no session to tell.` }))
+        // One watcher per shell: a second would overwrite the slot while the first loop keeps ticking. The slot
+        // is reserved the moment the guard passes, so a parallel watch is rejected while this one is still
+        // prompting for permission or running its first check, instead of both arming.
+        if (watchers.has(target.id))
+          return yield* Effect.fail(
+            new ToolFailure({ message: `A progress check is already watching shell command ${target.id}.` }),
+          )
+        watchers.set(target.id, "reserved")
+        const arm = Effect.gen(function* () {
+          yield* permission.assert({
+            action: "watch",
+            resources: [target.id],
+            save: ["*"],
+            ...Permission.invocation(context),
+          })
+          // Outside the runner's exit blanket on purpose: a user decline must reach the execution boundary,
+          // not count as a failed check.
+          const requests = yield* assertCheck(target, input.check, context)
+          const first = yield* runCheck(target, input.check)
+          if (!first.ok)
+            return yield* Effect.fail(
+              new ToolFailure({
+                message: `The check script failed its first run, so it was not armed.${first.timedOut ? " It timed out after 10 seconds." : ""} Output: ${first.output.slice(0, 500) || "(none)"}`,
+              }),
+            )
+          // A one-time "allow" does not persist as a rule, so the first tick's `allows` would read it as a denial and
+          // end the watcher with "no longer permitted". Say so at arm time instead of dying on the first tick.
+          const persistent = (
+            yield* Effect.forEach(
+              requests,
+              (request) => permission.allows({ ...request, ...Permission.invocation(context) }),
+            )
+          ).every((allowed) => allowed)
+          const interval = Math.max(1_000, input.interval ?? WATCH_DEFAULT_INTERVAL_MS)
+          const watcher: Watcher = {
+            shellID: target.id,
+            sessionID,
+            command: target.command,
+            file: target.file,
+            check: input.check,
+            invocation: { sessionID: context.sessionID, agent: context.agent, messageID: context.messageID, id: context.id },
+            // Seeded from the first run, which the tool result already reported, so the session hears it once.
+            lastState: first.parsed.state,
+            lastDetail: first.parsed.detail,
+            failures: 0,
+          }
+          // Uninterruptible from registering the watcher to forking its loop, so an interrupt cannot leave the
+          // slot occupied with no live loop to free it.
+          yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              watchers.set(target.id, watcher)
+              yield* watchLoop(watcher, interval).pipe(Effect.forkDetach)
+            }),
+          )
+          const shown = shownCommand(target.command)
+          const oneTime = persistent
+            ? ""
+            : ` The check was approved for this run only, so this watcher stops after the next tick; approve it with "always" to keep watching.`
+          return {
+            output: `The check script reports ${first.parsed.state}: ${first.parsed.detail}. Watching \`${shown}\` (shell ID: ${target.id}) every ${interval / 1_000} seconds; you will be told when it reports done, failed, stalled, or new progress.${oneTime}`,
+          }
+        }).pipe(
+          // A declined permission or a failed first check leaves the slot reserved; release it so the shell can
+          // be watched again. A finished arm holds the real watcher, so this is a no-op on success.
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (watchers.get(target.id) === "reserved") watchers.delete(target.id)
+            }),
+          ),
+        )
+        return yield* arm
+      })
+
     // The JSON a durable call saves; a resumed one is checked before it is trusted.
     const decodeData = Schema.decodeUnknownOption(DurableData)
     const execute = Tool.durable<StartInput, typeof StructuredOutput, Data>({
@@ -1003,7 +1510,7 @@ export const Plugin = {
       Effect.forkScoped({ startImmediately: true }),
     )
     // One baseline per running command: output size, last growth, and whether this stall episode already notified.
-    const stallBaselines = new Map<string, { size: number; lastGrowth: number; notified: boolean }>()
+    const stallBaselines = new Map<string, StallBaseline>()
     yield* stallSweep(flags, config, shell, sessions, stallBaselines).pipe(
       Effect.repeat(Schedule.spaced(yield* StallSweep)),
       Effect.forkScoped({ startImmediately: true }),
@@ -1040,6 +1547,20 @@ export const Plugin = {
           output: StructuredOutput,
           execute,
         })
+        // The model's own progress check for a running background command: a script it writes, proven by a
+        // first run, then run on an interval and reported back to the session.
+        if (state.shell_stall.enabled)
+          editor.add({
+            name: "watch",
+            description:
+              "Register a progress check for a running background shell command. You write the check script; it is run once immediately to prove it works, then every interval, and its result is reported to this session. Use it for long commands whose output does not say what progress means.",
+            input: WatchInput,
+            output: Schema.String,
+            options: { codemode: false },
+            // The blanket converts the expected typed errors; a permission decline dies beneath it, as it must.
+            execute: (input: typeof WatchInput.Type, context: Tool.Context) =>
+              watchExecute(input, context).pipe(Effect.mapError(toolFailure(`Unable to watch ${input.shellID}`))),
+          })
       })
       .pipe(Effect.orDie)
   }),

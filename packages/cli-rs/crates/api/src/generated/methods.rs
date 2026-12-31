@@ -126,6 +126,14 @@ impl Client {
     endpoint!(" `GET /api/project` (`list`)", project_list, project_list_call, json, ProjectListOutput, input: ProjectListInput);
     endpoint!(" `PATCH /api/project/:projectID` (`update`)", project_update, project_update_call, json, ProjectUpdateOutput, input: ProjectUpdateInput);
     endpoint!(" `GET /api/form` (`list`)", form_list, form_list_call, json, FormListOutput, input: FormListInput);
+    endpoint!(
+        " `GET /global/permissions/auto-approve` (`auto-approve.get`)",
+        global_auto_approve_get,
+        global_auto_approve_get_call,
+        json,
+        GlobalAutoApproveGetOutput
+    );
+    endpoint!(" `PUT /global/permissions/auto-approve` (`auto-approve.set`)", global_auto_approve_set, global_auto_approve_set_call, json, GlobalAutoApproveSetOutput, input: GlobalAutoApproveSetInput);
     endpoint!(" `GET /api/permission/request` (`request.list`)", permission_request_list, permission_request_list_call, json, PermissionRequestListOutput, input: PermissionRequestListInput);
     endpoint!(" `GET /api/permission/saved` (`saved.list`)", permission_saved_list, permission_saved_list_call, data, PermissionSavedListOutput, input: PermissionSavedListInput);
     endpoint!(" `PATCH /api/permission/saved/:id` (`saved.update`)", permission_saved_update, permission_saved_update_call, data, PermissionSavedUpdateOutput, input: PermissionSavedUpdateInput);
@@ -190,10 +198,10 @@ impl Client {
     endpoint!(" `POST /api/experimental/automation` (`automation.create`)", experimental_automation_create, experimental_automation_create_call, data, ExperimentalAutomationCreateOutput, input: ExperimentalAutomationCreateInput);
     endpoint!(" `GET /api/experimental/automation` (`automation.list`)", experimental_automation_list, experimental_automation_list_call, data, ExperimentalAutomationListOutput, input: ExperimentalAutomationListInput);
     endpoint!(" `GET /api/experimental/automation/:automationID` (`automation.get`)", experimental_automation_get, experimental_automation_get_call, data, ExperimentalAutomationGetOutput, input: ExperimentalAutomationGetInput);
-    endpoint!(" `PATCH /api/experimental/automation/:automationID` (`automation.update`)", experimental_automation_update, experimental_automation_update_call, data, ExperimentalAutomationUpdateOutput, input: ExperimentalAutomationUpdateInput);
     endpoint!(" `POST /api/experimental/automation/:automationID/pause` (`automation.pause`)", experimental_automation_pause, experimental_automation_pause_call, data, ExperimentalAutomationPauseOutput, input: ExperimentalAutomationPauseInput);
     endpoint!(" `POST /api/experimental/automation/:automationID/resume` (`automation.resume`)", experimental_automation_resume, experimental_automation_resume_call, data, ExperimentalAutomationResumeOutput, input: ExperimentalAutomationResumeInput);
     endpoint!(" `POST /api/experimental/automation/:automationID/run` (`automation.run`)", experimental_automation_run, experimental_automation_run_call, data, ExperimentalAutomationRunOutput, input: ExperimentalAutomationRunInput);
+    endpoint!(" `POST /api/experimental/automation/:automationID/update` (`automation.update`)", experimental_automation_update, experimental_automation_update_call, data, ExperimentalAutomationUpdateOutput, input: ExperimentalAutomationUpdateInput);
     endpoint!(" `DELETE /api/experimental/automation/:automationID` (`automation.delete`)", experimental_automation_delete, experimental_automation_delete_call, empty, (), input: ExperimentalAutomationDeleteInput);
     endpoint!(" `GET /api/experimental/artifacts/providers` (`artifacts.providers`)", experimental_artifacts_providers, experimental_artifacts_providers_call, json, ExperimentalArtifactsProvidersOutput, input: ExperimentalArtifactsProvidersInput);
     endpoint!(" `GET /api/experimental/artifacts` (`artifacts.list`)", experimental_artifacts_list, experimental_artifacts_list_call, json, ExperimentalArtifactsListOutput, input: ExperimentalArtifactsListInput);

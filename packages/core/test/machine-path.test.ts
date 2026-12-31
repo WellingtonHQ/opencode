@@ -81,6 +81,7 @@ const toolPlugins = makeLocationNode({
     Agent.node,
     Config.node,
     Environment.node,
+    Environments.node,
     FileAccess.node,
     FileMutation.node,
     FileWrite.node,

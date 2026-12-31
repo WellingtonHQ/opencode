@@ -2,7 +2,7 @@ import fs from "fs/promises"
 import { realpathSync, watch } from "node:fs"
 import os from "os"
 import path from "path"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import {
   Cause,
   Deferred,
@@ -36,6 +36,7 @@ import { CodeModeJob } from "@opencode/core/codemode/job"
 import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
+import { Environments } from "@opencode/core/environments"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { Location } from "@opencode/core/location"
@@ -85,6 +86,8 @@ const sessionID = Session.ID.make("ses_shell_tool_test")
 const sessionModel = Model.Ref.make({ id: Model.ID.make("test"), providerID: Provider.ID.make("test") })
 const assertions: Permission.AssertInput[] = []
 let denyAction: string | undefined
+let onceAction: string | undefined
+let permissionDown = false
 let afterPermission = (_input: Permission.AssertInput): Effect.Effect<void> => Effect.void
 
 const permission = permissionLayer({
@@ -103,11 +106,20 @@ const permission = permissionLayer({
           : Effect.void,
       ),
     ),
+  // A tick asks the policy, never the user, so it is denied exactly when the arm-time assert would be. A one-time
+  // approval (`onceAction`) is not a saved rule, so `allows` reads it as not permitted. When the policy itself cannot
+  // be reached, the tick's gate reports the check as unevaluable, not denied.
+  allows: (input) =>
+    permissionDown
+      ? Effect.fail(new Session.NotFoundError({ sessionID: Session.ID.make("ses_policy_unreachable") }))
+      : Effect.succeed(input.action !== denyAction && input.action !== onceAction),
 })
 
 const reset = () => {
   assertions.length = 0
   denyAction = undefined
+  onceAction = undefined
+  permissionDown = false
   afterPermission = () => Effect.void
 }
 
@@ -169,6 +181,7 @@ const shellPluginSupervisor = makeLocationNode({
     Agent.node,
     Config.node,
     Environment.node,
+    Environments.node,
     FileAccess.node,
     Flag.node,
     Permission.node,
@@ -283,6 +296,47 @@ const stallConfigIt = testEffect(
     ),
   ),
 )
+// The standard checker's references, shortened: a 50 ms sweep, a 500 ms threshold, a 100 ms floor.
+const checkIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+        Layer.succeed(ShellTool.StallMinSilence, "100 millis"),
+      ),
+    ),
+  ),
+)
+// A 10 ms sweep, so a command that grows every sweep has a 100 ms cadence window, well under the
+// 500 ms threshold a quiet command keeps.
+const stallChattyIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "10 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "500 millis"),
+        Layer.succeed(ShellTool.StallMinSilence, "100 millis"),
+      ),
+    ),
+  ),
+)
+// The watcher tests' references: the same short sweep, but a stall threshold the quiet test command
+// cannot reach in real time, so the watcher's own notices are the first the session hears.
+const watchIt = testEffect(
+  shellLayer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(Flag.Overrides, "shell_stall"),
+        Layer.succeed(ShellTool.StallSweep, "50 millis"),
+        Layer.succeed(ShellTool.StallThreshold, "5 minutes"),
+        Layer.succeed(ShellTool.StallMinSilence, "100 millis"),
+      ),
+    ),
+  ),
+)
 // On the real process daemon (when its binary is compatible; otherwise this falls back to spawning).
 const daemonIt = testEffect(
   AppNodeBuilder.build(nodes, [...daemonReplacements, PluginSupervisor.node.replace(shellPluginSupervisor)]).pipe(
@@ -333,6 +387,12 @@ const call = (input: typeof ShellTool.Input.Type & { persistent?: boolean }, id 
   call: { type: "tool-call" as const, id, name: "shell", input },
 })
 
+const watchCall = (input: typeof ShellTool.WatchInput.Type, id = "call-watch") => ({
+  sessionID,
+  ...toolIdentity,
+  call: { type: "tool-call" as const, id, name: "watch", input },
+})
+
 const isWindows = process.platform === "win32"
 
 const cwdCommand = isWindows ? "(Get-Location).Path; Start-Sleep -Milliseconds 100" : "pwd"
@@ -344,6 +404,16 @@ const mixedOutputCommand = isWindows
   ? "[Console]::Out.Write('stdout'); Start-Sleep -Milliseconds 50; [Console]::Error.Write('stderr'); Start-Sleep -Milliseconds 100"
   : "printf stdout; sleep 0.05; printf stderr >&2"
 const idleCommand = isWindows ? "Start-Sleep -Seconds 60" : "sleep 60"
+const loopCommand = isWindows
+  ? "1..30 | ForEach-Object { 'retry failed' }; Start-Sleep -Seconds 60"
+  : "for i in $(seq 30); do echo 'retry failed'; done; sleep 60"
+// A line past 326 bytes can never reach the 25-repeat count in the 8192-byte tail, so only the tail-fill rule catches it.
+const longLineLoopCommand = isWindows
+  ? `1..30 | ForEach-Object { "a" * 400 }; Start-Sleep -Seconds 60`
+  : `for i in $(seq 30); do printf 'a%.0s' {1..400}; echo; done; sleep 60`
+const promptCommand = isWindows
+  ? "Write-Output 'PS C:\\Users\\jwell>'; Start-Sleep -Seconds 60"
+  : "printf 'PS C:\\\\Users\\\\jwell>\\n'; sleep 60"
 // Another machine: its command starts there and no next server takes it over, even while the daemon hands off.
 const remoteEnvironment = () => {
   const memory = Environment.makeMemoryDriver()
@@ -2223,6 +2293,7 @@ describe("ShellTool", () => {
             Agent.node,
             Config.node,
             Environment.node,
+            Environments.node,
             FileAccess.node,
             Flag.node,
             Permission.node,
@@ -3123,6 +3194,34 @@ describe("ShellTool", () => {
     }),
   )
 
+  it.live("does not advertise the expect field or the watch tool while the shell_stall flag is off", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const tools = yield* registry.list()
+          const info = tools.find((tool) => tool.id === "shell")!
+          // A promise the sweep never keeps would be advertised, so the field itself stays out of the input.
+          expect("expect" in (info.input as { fields: Record<string, unknown> }).fields).toBe(false)
+          // The watch tool is registered only while the flag is on, so it is absent from the registry here.
+          expect(tools.some((tool) => tool.id === "watch")).toBe(false)
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("advertises the expect field while the shell_stall flag is on", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const info = (yield* registry.list()).find((tool) => tool.id === "shell")!
+          expect("expect" in (info.input as { fields: Record<string, unknown> }).fields).toBe(true)
+        }),
+      )
+    }),
+  )
+
   stallIt.effect("wakes the session when a backgrounded command stops producing output", () =>
     withTempDir((tmp) => {
       reset()
@@ -3209,6 +3308,667 @@ describe("ShellTool", () => {
             description: idleCommand,
             metadata: expect.objectContaining({ source: "shell", shellID, state: "stalled" }),
           })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("wakes the session when a background command repeats the same output line", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: loopCommand, background: true }, "call-loop"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("repeated the same output line"),
+            description: loopCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "loop" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("wakes the session when a background command repeats a long line", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(
+            registry,
+            call({ command: longLineLoopCommand, background: true }, "call-longloop"),
+          )
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("repeated the same output line"),
+            description: longLineLoopCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "loop" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("reports a repeating line once while it keeps repeating", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          // Prints 30 lines at once (past the 25-repeat threshold) then keeps printing the same line fast enough
+          // that the output grows on every sweep, so a per-sweep reset would re-report it each time.
+          const command = isWindows
+            ? "1..30 | ForEach-Object { 'retry failed' }; for ($i = 0; $i -lt 400; $i++) { 'retry failed'; Start-Sleep -Milliseconds 5 }"
+            : "for i in $(seq 30); do echo 'retry failed'; done; for i in $(seq 400); do echo 'retry failed'; sleep 0.005; done"
+          const settled = yield* executeTool(registry, call({ command, background: true }, "call-loop-once"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const notices: unknown[] = []
+          const collector = bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID &&
+                event.data.item.payload.metadata?.state === "loop",
+            ),
+            Stream.map((event) => event.data.item),
+            Stream.runForEach((item) => Effect.sync(() => notices.push(item))),
+          )
+          yield* collector.pipe(Effect.forkScoped({ startImmediately: true }))
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          // ~4 sweeps of the still-repeating command; the collector records each loop notice it sends.
+          for (let i = 0; i < 20; i++) yield* Effect.promise(() => Bun.sleep(20))
+          yield* Effect.promise(() => Bun.sleep(50))
+          expect(notices.length).toBe(1)
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("wakes the session when a background command ends at an interactive prompt", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: promptCommand, background: true }, "call-prompt"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("interactive prompt"),
+            description: promptCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "prompt-idle" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  checkIt.effect("wakes the session when a background command runs past twice its expected duration", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(
+            registry,
+            call({ command: idleCommand, background: true, expect: 100 }, "call-expect"),
+          )
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          // 200 ms of virtual running crosses twice the 100 ms expectation but not the 500 ms stall threshold.
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("twice the"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "over-expected" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  stallChattyIt.effect("stalls a chatty command well before the full threshold", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const release = path.join(tmp.path, "chatty-release")
+          // Distinct lines, so the repeat-line check stays quiet while the cadence window is measured.
+          const command = isWindows
+            ? `for ($i = 0; $i -lt 1000; $i++) { "line$i"; if (Test-Path '${release}') { break }; Start-Sleep -Milliseconds 20 }; Start-Sleep -Seconds 60`
+            : `for i in $(seq 1 1000); do echo "line$i"; [ -f '${release}' ] && break; sleep 0.02; done; sleep 60`
+          const settled = yield* executeTool(registry, call({ command, background: true }, "call-chatty"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          // A growing command never stalls: one virtual second of ticking produces no notice.
+          const quiet = yield* Effect.race(
+            Fiber.join(admitted),
+            Effect.gen(function* () {
+              for (let i = 0; i < 100; i++) yield* Effect.promise(() => Bun.sleep(20))
+              return "quiet" as const
+            }),
+          )
+          expect(quiet).toBe("quiet")
+          // The output stops; the cadence window is 100 ms, so the notice lands long before the 500 ms threshold.
+          yield* Effect.promise(() => Bun.write(release, ""))
+          const early = yield* Effect.race(
+            Fiber.join(admitted),
+            Effect.gen(function* () {
+              for (let i = 0; i < 45; i++) yield* Effect.promise(() => Bun.sleep(20))
+              return "slow" as const
+            }),
+          )
+          const notice = typeof early === "string" ? undefined : early.valueOrUndefined
+          expect(notice?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("has produced no output"),
+            description: command,
+            metadata: expect.objectContaining({ source: "shell", shellID, state: "stalled" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("rejects a progress check that fails its first run", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const failed = yield* executeTool(registry, watchCall({ shellID, check: "exit 1" }, "call-watch-bad"))
+          expect(failed.status).toBe("error")
+          expect(JSON.stringify(failed.error)).toContain("not armed")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("fails with a clear error for a malformed shell ID", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const failed = yield* executeTool(
+            registry,
+            watchCall({ shellID: "not-a-shell-id", check: "echo ok" }, "call-watch-bad-id"),
+          )
+          expect(failed.status).toBe("error")
+          expect(JSON.stringify(failed.error)).toContain("Invalid shell ID")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("refuses to arm a second progress check for the same shell", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-dup-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          const first = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-dup-1"))
+          expect(first.status).toBe("completed")
+          const second = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-dup-2"))
+          expect(second.status).toBe("error")
+          expect(JSON.stringify(second.error)).toContain("already watching")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("rejects a parallel watch while the first is still arming", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-par-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          // Hold the first watch inside its permission prompt, after it has reserved the slot, so the second
+          // watch races it for the same shell.
+          const reached = yield* Deferred.make<void>()
+          const release = yield* Deferred.make<void>()
+          afterPermission = (input) =>
+            input.action === "watch"
+              ? Effect.gen(function* () {
+                  yield* Deferred.succeed(reached, undefined)
+                  yield* Deferred.await(release)
+                })
+              : Effect.void
+          const first = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-par-1")).pipe(
+            Effect.forkScoped(),
+          )
+          yield* Deferred.await(reached)
+          const second = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-par-2"))
+          expect(second.status).toBe("error")
+          expect(JSON.stringify(second.error)).toContain("already watching")
+          // Let the first watch finish arming; it owns the slot now.
+          yield* Deferred.succeed(release, undefined)
+          const firstResult = yield* Fiber.join(first)
+          expect(firstResult.status).toBe("completed")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("tells the session a one-time approval will not keep the watcher alive", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-once-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          // The check's permission is approved once, not saved as a rule, so the first tick would read it as a denial.
+          onceAction = "shell"
+          const armed = yield* executeTool(registry, watchCall({ shellID, check, interval: 100 }, "call-watch-once"))
+          expect(armed.status).toBe("completed")
+          expect(armed.output).toContain("approved for this run only")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("refuses to arm a progress check the session's shell rules deny", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-deny-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          denyAction = "shell"
+          const denied = yield* executeTool(registry, watchCall({ shellID, check: "echo progress ok" }, "call-watch-deny"))
+          expect(denied.status).toBe("error")
+          // The boundary surfaces the policy reason, not the tool's generic message.
+          expect(JSON.stringify(denied.error)).toContain("Permission denied: shell")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("reports a progress check's result to the session", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-done-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Subscribed before the watcher arms, and filtered on the shell ID, so neither the first tick is
+          // missed nor a neighbor test's late notice for the shared session can win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          // The first run reports progress in the tool result; the change to done is what wakes the session.
+          const stateFile = path.join(tmp.path, "watch-done")
+          const check = isWindows
+            ? `if (Test-Path ${stateFile}) { Write-Output 'done built it' } else { New-Item -Path ${stateFile} | Out-Null; Write-Output 'progress building' }`
+            : `if [ -f ${stateFile} ]; then echo 'done built it'; else touch ${stateFile}; echo 'progress building'; fi`
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 50 }, "call-watch-done"),
+          )
+          expect(armed.status).toBe("completed")
+          expect(armed.output).toContain("progress: building")
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("reports done"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "done" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("reports a repeated progress check once, then stays quiet", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-dedup-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Filtered on the shell ID, so a neighbor test's late notice for the shared session cannot win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          // The first run reports step one in the tool result; only the change to step two is news
+          // for the session, and the repeated step two must stay quiet.
+          const stateFile = path.join(tmp.path, "watch-dedup")
+          const check = isWindows
+            ? `if (Test-Path ${stateFile}) { Write-Output 'progress step two' } else { New-Item -Path ${stateFile} | Out-Null; Write-Output 'progress step one' }`
+            : `if [ -f ${stateFile} ]; then echo 'progress step two'; else touch ${stateFile}; echo 'progress step one'; fi`
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 20 }, "call-watch-dedup"),
+          )
+          expect(armed.status).toBe("completed")
+          expect(armed.output).toContain("progress: step one")
+          // The first tick runs a full interval after arming, so advance the virtual clock to reach it.
+          yield* Effect.forever(Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis")))).pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const first = yield* Fiber.join(admitted)
+          expect(first.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("reports progress: step two"),
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "progress", detail: "step two" }),
+          })
+          // The same detail repeated on later ticks must not wake the session again: sixty virtual
+          // seconds of ticking with the same detail produces no further notices.
+          const quiet = yield* Effect.race(
+            bus
+              .subscribe(SessionEvent.InboxEnqueued)
+              .pipe(
+                Stream.filter(
+                  (event) =>
+                    event.data.sessionID === sessionID &&
+                    event.data.item.type === "synthetic" &&
+                    event.data.item.payload.metadata?.shellID === shellID,
+                ),
+                Stream.runHead,
+              ),
+            Effect.gen(function* () {
+              for (let i = 0; i < 60; i++) {
+                yield* Effect.promise(() => Bun.sleep(20))
+                yield* TestClock.adjust("1 second")
+              }
+              return "quiet" as const
+            }),
+          )
+          expect(quiet).toBe("quiet")
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+    // The virtual clock trades 10 virtual ms for 20 real ms, so the interval clamp plus the real spawns and the
+    // quiet phase run past bun's 5-second default on slow machines.
+    30_000,
+  )
+
+  watchIt.effect("disables a progress check that keeps failing and says so once", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-quarantine-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Subscribed before the watcher arms, and filtered on the shell ID, so neither the quarantine
+          // notice is missed nor a neighbor test's late notice for the shared session can win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const stateFile = path.join(tmp.path, "watch-state")
+          const check = isWindows
+            ? `if (Test-Path ${stateFile}) { exit 1 } else { New-Item -Path ${stateFile} | Out-Null; Write-Output 'progress started' }`
+            : `if [ -f ${stateFile} ]; then exit 1; fi; touch ${stateFile}; echo 'progress started'`
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 50 }, "call-watch-quarantine"),
+          )
+          expect(armed.status).toBe("completed")
+          // 1.5x real time, so the two virtual interval seconds fit in ~1.3 s of real time; the check spawns are the slow part.
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("30 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("failed 3 checks in a row"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-failed" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("disables a progress check when the session's rules stop permitting it", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-rules-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // The first tick may report progress before the rules change, so take the denial itself.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID &&
+                event.data.item.payload.metadata?.state === "watcher-denied",
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          // PowerShell's echo splits on spaces, so the detail would vanish from the first line.
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 100 }, "call-watch-rules"),
+          )
+          expect(armed.status).toBe("completed")
+          denyAction = "shell"
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("no longer permitted"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-denied" }),
+          })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("reports a watch whose policy can no longer be evaluated, then frees the shell", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-down-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Subscribed before the watcher arms, and filtered on the shell ID, so neither the unavailable
+          // notice is missed nor a neighbor test's late notice for the shared session can win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 100 }, "call-watch-down"),
+          )
+          expect(armed.status).toBe("completed")
+          // The tick's policy lookup now fails, so the check cannot be evaluated; that is not a denial.
+          permissionDown = true
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("can no longer be run"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-unavailable" }),
+          })
+          // The tick freed the slot, so the shell can be re-armed once the policy is reachable again.
+          permissionDown = false
+          const rearmed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 100 }, "call-watch-down-again"),
+          )
+          expect(rearmed.status).toBe("completed")
           const shell = yield* Shell.Service
           yield* shell.stop(ID.make(shellID), "killed")
         }),
@@ -4696,6 +5456,34 @@ describe("ShellTool.notify persistent shells", () => {
         yield* Deferred.succeed(reportGate, undefined)
       }),
   )
+})
+
+describe("effectiveStallThreshold", () => {
+  test("keeps the full threshold while a command has grown fewer than three times", () => {
+    expect(ShellTool.effectiveStallThreshold([], 120_000, 60_000)).toBe(120_000)
+    expect(ShellTool.effectiveStallThreshold([1_000], 120_000, 60_000)).toBe(120_000)
+    expect(ShellTool.effectiveStallThreshold([1_000, 2_000], 120_000, 60_000)).toBe(120_000)
+  })
+
+  test("judges a chatty command against ten times its median growth gap", () => {
+    // Grown every 10 s: ten times the gap is 100 s, inside the floor and the cap.
+    expect(ShellTool.effectiveStallThreshold([0, 10_000, 20_000, 30_000], 120_000, 60_000)).toBe(100_000)
+  })
+
+  test("floors the cadence window at the minimum silence", () => {
+    // Grown every 100 ms: ten times the gap is 1 s, below the 60 s floor.
+    expect(ShellTool.effectiveStallThreshold([0, 100, 200, 300], 120_000, 60_000)).toBe(60_000)
+  })
+
+  test("caps the cadence window at the threshold", () => {
+    // Grown every 20 s: ten times the gap is 200 s, above the 120 s cap.
+    expect(ShellTool.effectiveStallThreshold([0, 20_000, 40_000, 60_000], 120_000, 60_000)).toBe(120_000)
+  })
+
+  test("takes the median gap, so one long pause does not stretch the window", () => {
+    // Gaps of 100 ms, 100 ms, and 90 s: the median is 100 ms, floored to 60 s.
+    expect(ShellTool.effectiveStallThreshold([0, 100, 200, 90_200], 120_000, 60_000)).toBe(60_000)
+  })
 })
 
 function evicted(shell: Shell.Interface, id: ID) {

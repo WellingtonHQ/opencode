@@ -1136,6 +1136,7 @@ declare module "opencode:plugin" {
     type: "prompt"
     prompt: string
     to: AutomationTarget
+    model?: ModelRef
   }
 
   export type AutomationActionShell = {
@@ -1185,6 +1186,7 @@ declare module "opencode:plugin" {
     type: "prompt"
     prompt: string
     to?: AutomationTarget
+    model?: ModelRef
   }
 
   export type AutomationShellActionInput = {
@@ -2228,6 +2230,10 @@ declare module "opencode:plugin" {
     status: "running"
   }
 
+  export type GlobalAutoApprove = {
+    enabled: boolean
+  }
+
   export type InstallationUpdateAvailable = _Event1<"installation.update-available", {
     version: string
   }>
@@ -2812,6 +2818,7 @@ declare module "opencode:plugin" {
 
   export type PairingSession = {
     token: string
+    username?: string | null
   }
 
   export type PermissionAsked = _Event1<"permission.asked", {
@@ -5068,6 +5075,7 @@ declare module "opencode:plugin" {
         }) => Promise<AutomationInfo>
         update: (input: {
           automationID: string
+          id: AutomationID
           name?: string
           trigger?: AutomationTrigger
           action?: AutomationActionInput
@@ -5573,6 +5581,14 @@ declare module "opencode:plugin" {
         location: LocationPublicRef
         data: FormInfo[]
       }>
+    }
+    global: {
+      "auto-approve": {
+        get: (input?: {}) => Promise<GlobalAutoApprove>
+        set: (input: {
+          enabled: boolean
+        }) => Promise<GlobalAutoApprove>
+      }
     }
     integration: {
       command: {
