@@ -1340,18 +1340,24 @@ export const Plugin = {
           Effect.map(() => undefined),
         )
 
+    // Frees this watcher's slot only if it is still this watcher's: a slot re-armed by a new watch belongs to that
+    // watch, and deleting it would free the live watcher's slot out from under it.
+    const releaseSlot = (watcher: Watcher) => {
+      if (watchers.get(watcher.shellID) === watcher) watchers.delete(watcher.shellID)
+    }
+
     const watchTick = (watcher: Watcher) =>
       Effect.gen(function* () {
         const current = yield* shell.get(watcher.shellID).pipe(Effect.option)
         if (Option.isNone(current) || current.value.status !== "running") {
-          watchers.delete(watcher.shellID)
+          releaseSlot(watcher)
           return
         }
         // A tick has no user to prompt, so it proceeds only when the check is already permitted; an "ask" or a
         // denial ends the watcher instead of hanging the loop on a pending permission request.
         const gate = yield* checkAllowed(current.value, watcher.check, watcher.invocation)
         if (!gate.allowed) {
-          watchers.delete(watcher.shellID)
+          releaseSlot(watcher)
           yield* watchNotice(
             watcher,
             gate.denied ? watcherDeniedText(watcher) : watcherUnavailableText(watcher, gate.message),
@@ -1363,7 +1369,7 @@ export const Plugin = {
         if (!run.ok) {
           watcher.failures += 1
           if (watcher.failures < WATCH_MAX_FAILURES) return
-          watchers.delete(watcher.shellID)
+          releaseSlot(watcher)
           yield* watchNotice(watcher, watcherFailedText(watcher, run.output), { source: "shell-watcher", shellID: watcher.shellID, state: "watcher-failed" })
           return
         }
@@ -1385,9 +1391,9 @@ export const Plugin = {
           // Arming already ran the check and reported its state, so the loop waits a full interval before ticking again.
           yield* Effect.sleep(interval)
           yield* watchTick(watcher)
-          if (!watchers.has(watcher.shellID)) return
+          if (watchers.get(watcher.shellID) !== watcher) return
         }
-      }).pipe(Effect.ensuring(Effect.sync(() => watchers.delete(watcher.shellID))))
+      }).pipe(Effect.ensuring(Effect.sync(() => releaseSlot(watcher))))
 
     const watchExecute = (input: typeof WatchInput.Type, context: Tool.Context) =>
       Effect.gen(function* () {
