@@ -3753,6 +3753,9 @@ describe("ShellTool", () => {
         }),
       )
     }),
+    // The virtual clock trades 10 virtual ms for 20 real ms, so the interval clamp plus the real spawns and the
+    // quiet phase run past bun's 5-second default on slow machines.
+    30_000,
   )
 
   watchIt.effect("disables a progress check that keeps failing and says so once", () =>
