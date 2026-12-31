@@ -370,6 +370,8 @@ const stallSweep = (
           Effect.catchTag("Session.SyntheticConflictError", () => Effect.void),
           Effect.map(() => undefined),
         )
+    // Watches every running shell, foreground and background, matching the pre-existing stall sweep. A foreground
+    // command's notice is enqueued while the model is blocked on the call, so it is delivered once that call returns.
     for (const info of running) {
       const sessionID = info.metadata.sessionID
       if (typeof sessionID !== "string" || !Schema.is(SessionSchema.ID)(sessionID)) continue
