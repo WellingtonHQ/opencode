@@ -86,6 +86,7 @@ const sessionID = Session.ID.make("ses_shell_tool_test")
 const sessionModel = Model.Ref.make({ id: Model.ID.make("test"), providerID: Provider.ID.make("test") })
 const assertions: Permission.AssertInput[] = []
 let denyAction: string | undefined
+let permissionDown = false
 let afterPermission = (_input: Permission.AssertInput): Effect.Effect<void> => Effect.void
 
 const permission = permissionLayer({
@@ -104,13 +105,18 @@ const permission = permissionLayer({
           : Effect.void,
       ),
     ),
-  // A tick asks the policy, never the user, so it is denied exactly when the arm-time assert would be.
-  allows: (input) => Effect.succeed(input.action !== denyAction),
+  // A tick asks the policy, never the user, so it is denied exactly when the arm-time assert would be. When the
+  // policy itself cannot be reached, the tick's gate reports the check as unevaluable, not denied.
+  allows: (input) =>
+    permissionDown
+      ? Effect.fail(new Session.NotFoundError({ sessionID: Session.ID.make("ses_policy_unreachable") }))
+      : Effect.succeed(input.action !== denyAction),
 })
 
 const reset = () => {
   assertions.length = 0
   denyAction = undefined
+  permissionDown = false
   afterPermission = () => Effect.void
 }
 
@@ -3798,6 +3804,59 @@ describe("ShellTool", () => {
             description: idleCommand,
             metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-denied" }),
           })
+          const shell = yield* Shell.Service
+          yield* shell.stop(ID.make(shellID), "killed")
+        }),
+      )
+    }),
+  )
+
+  watchIt.effect("reports a watch whose policy can no longer be evaluated, then frees the shell", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const bus = yield* Bus.Service
+          const settled = yield* executeTool(registry, call({ command: idleCommand, background: true }, "call-watch-down-bg"))
+          const shellID = typeof settled.metadata?.shellID === "string" ? settled.metadata.shellID : undefined
+          if (!shellID) throw new Error("Expected a shell ID")
+          // Subscribed before the watcher arms, and filtered on the shell ID, so neither the unavailable
+          // notice is missed nor a neighbor test's late notice for the shared session can win the head.
+          const admitted = yield* bus.subscribe(SessionEvent.InboxEnqueued).pipe(
+            Stream.filter(
+              (event) =>
+                event.data.sessionID === sessionID &&
+                event.data.item.type === "synthetic" &&
+                event.data.item.payload.metadata?.shellID === shellID,
+            ),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          )
+          const check = isWindows ? "Write-Output 'progress ok'" : "echo 'progress ok'"
+          const armed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 100 }, "call-watch-down"),
+          )
+          expect(armed.status).toBe("completed")
+          // The tick's policy lookup now fails, so the check cannot be evaluated; that is not a denial.
+          permissionDown = true
+          const clock = Effect.forever(
+            Effect.promise(() => Bun.sleep(20)).pipe(Effect.andThen(TestClock.adjust("10 millis"))),
+          )
+          yield* clock.pipe(Effect.forkScoped({ startImmediately: true }))
+          const notice = yield* Fiber.join(admitted)
+          expect(notice.valueOrUndefined?.data.item.payload).toMatchObject({
+            text: expect.stringContaining("can no longer be run"),
+            description: idleCommand,
+            metadata: expect.objectContaining({ source: "shell-watcher", shellID, state: "watcher-unavailable" }),
+          })
+          // The tick freed the slot, so the shell can be re-armed once the policy is reachable again.
+          permissionDown = false
+          const rearmed = yield* executeTool(
+            registry,
+            watchCall({ shellID, check, interval: 100 }, "call-watch-down-again"),
+          )
+          expect(rearmed.status).toBe("completed")
           const shell = yield* Shell.Service
           yield* shell.stop(ID.make(shellID), "killed")
         }),
