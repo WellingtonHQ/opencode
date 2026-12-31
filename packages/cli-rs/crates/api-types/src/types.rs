@@ -49,6 +49,8 @@ pub struct ServerConnectInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PairingSession {
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
 }
 
 /// Output of `Client::server_connect`.
@@ -4231,6 +4233,8 @@ pub struct ShellInfo {
     pub shell: String,
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<i64>,
     #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
     pub exit: Option<f64>,
@@ -8381,6 +8385,23 @@ pub struct FormListOutput {
     pub data: Vec<FormInfo>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct GlobalAutoApprove {
+    pub enabled: bool,
+}
+
+/// Output of `Client::global_auto_approve_get`.
+pub type GlobalAutoApproveGetOutput = GlobalAutoApprove;
+
+/// Input of `Client::global_auto_approve_set`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GlobalAutoApproveSetInput {
+    pub enabled: bool,
+}
+
+/// Output of `Client::global_auto_approve_set`.
+pub type GlobalAutoApproveSetOutput = GlobalAutoApprove;
+
 /// Input of `Client::permission_request_list`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PermissionRequestListInput {
@@ -12091,6 +12112,8 @@ pub struct AutomationPromptActionInput {
     /// Where the prompt goes: { session: "ses_..." }, or { subagent: "<agent>", model?: "providerID/modelID" | "providerID/modelID#variant" } to start a new child of the creating Session each run (model overrides the agent's and creating Session's). Defaults to the creating Session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<AutomationTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -12167,6 +12190,8 @@ pub struct AutomationActionPrompt {
     pub r#type: tag::Prompt,
     pub prompt: String,
     pub to: AutomationTarget,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -12310,6 +12335,33 @@ pub struct ExperimentalAutomationGetInput {
 /// Output of `Client::experimental_automation_get`.
 pub type ExperimentalAutomationGetOutput = AutomationInfo;
 
+/// Input of `Client::experimental_automation_pause`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalAutomationPauseInput {
+    pub automation_id: AutomationID,
+}
+
+/// Output of `Client::experimental_automation_pause`.
+pub type ExperimentalAutomationPauseOutput = AutomationInfo;
+
+/// Input of `Client::experimental_automation_resume`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalAutomationResumeInput {
+    pub automation_id: AutomationID,
+}
+
+/// Output of `Client::experimental_automation_resume`.
+pub type ExperimentalAutomationResumeOutput = AutomationInfo;
+
+/// Input of `Client::experimental_automation_run`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExperimentalAutomationRunInput {
+    pub automation_id: AutomationID,
+}
+
+/// Output of `Client::experimental_automation_run`.
+pub type ExperimentalAutomationRunOutput = AutomationInfo;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum ExperimentalAutomationUpdateInputExpires {
@@ -12368,6 +12420,7 @@ impl ExperimentalAutomationUpdateInputTimeout {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalAutomationUpdateInput {
     pub automation_id: AutomationID,
+    pub id: AutomationID,
     pub name: Option<String>,
     pub trigger: Option<AutomationTrigger>,
     pub action: Option<AutomationActionInput>,
@@ -12378,33 +12431,6 @@ pub struct ExperimentalAutomationUpdateInput {
 
 /// Output of `Client::experimental_automation_update`.
 pub type ExperimentalAutomationUpdateOutput = AutomationInfo;
-
-/// Input of `Client::experimental_automation_pause`.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalAutomationPauseInput {
-    pub automation_id: AutomationID,
-}
-
-/// Output of `Client::experimental_automation_pause`.
-pub type ExperimentalAutomationPauseOutput = AutomationInfo;
-
-/// Input of `Client::experimental_automation_resume`.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalAutomationResumeInput {
-    pub automation_id: AutomationID,
-}
-
-/// Output of `Client::experimental_automation_resume`.
-pub type ExperimentalAutomationResumeOutput = AutomationInfo;
-
-/// Input of `Client::experimental_automation_run`.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ExperimentalAutomationRunInput {
-    pub automation_id: AutomationID,
-}
-
-/// Output of `Client::experimental_automation_run`.
-pub type ExperimentalAutomationRunOutput = AutomationInfo;
 
 /// Input of `Client::experimental_automation_delete`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -14888,7 +14914,11 @@ pub struct ConfigEntryDocumentInfoExperimental {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode_shell_timeout: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_stall: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codemode_agents: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_wait: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machines: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14927,6 +14957,8 @@ pub struct ConfigEntryDocumentInfoExperimental {
     pub subagent_depth: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location_idle_timeout: Option<ConfigEntryDocumentInfoExperimentalLocationIdleTimeout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_stall_timeout: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_relays: Option<ConfigEntryDocumentInfoExperimentalMachineRelays>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

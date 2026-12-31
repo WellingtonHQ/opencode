@@ -705,6 +705,7 @@ export type ShellInfo = {
   cwd: string
   shell: string
   file: string
+  environment?: string
   pid?: number
   exit?: number
   signal?: string
@@ -719,6 +720,7 @@ export type ShellInfo1 = {
   cwd: string
   shell: string
   file: string
+  environment?: string
   pid?: number
   exit?: number
   signal?: string
@@ -3165,6 +3167,7 @@ export type ConfigEntry =
           codemode_shell_timeout?: boolean
           shell_stall?: boolean
           codemode_agents?: boolean
+          agent_wait?: boolean
           machines?: boolean
           home_memory?: boolean
           project_overlay?: boolean

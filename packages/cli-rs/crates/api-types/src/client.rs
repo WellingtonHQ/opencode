@@ -1307,6 +1307,19 @@ pub fn form_list(input: &FormListInput) -> Call<FormListOutput> {
     call
 }
 
+/// `GET /global/permissions/auto-approve` (`auto-approve.get`)
+pub fn global_auto_approve_get() -> Call<GlobalAutoApproveGetOutput> {
+    Call::new("GET", "/global/permissions/auto-approve".to_owned(), Reply::Json, 200, &[400, 401])
+}
+
+/// `PUT /global/permissions/auto-approve` (`auto-approve.set`)
+pub fn global_auto_approve_set(input: &GlobalAutoApproveSetInput) -> Call<GlobalAutoApproveSetOutput> {
+    let mut call = Call::new("PUT", "/global/permissions/auto-approve".to_owned(), Reply::Json, 200, &[400, 401]);
+    call.object();
+    call.field("enabled", &input.enabled);
+    call
+}
+
 /// `GET /api/permission/request` (`request.list`)
 pub fn permission_request_list(input: &PermissionRequestListInput) -> Call<PermissionRequestListOutput> {
     let mut call = Call::new("GET", "/api/permission/request".to_owned(), Reply::Json, 200, &[400, 401, 404]);
@@ -1838,34 +1851,6 @@ pub fn experimental_automation_get(input: &ExperimentalAutomationGetInput) -> Ca
     call
 }
 
-/// `PATCH /api/experimental/automation/:automationID` (`automation.update`)
-pub fn experimental_automation_update(
-    input: &ExperimentalAutomationUpdateInput,
-) -> Call<ExperimentalAutomationUpdateOutput> {
-    let mut call = Call::new("PATCH", String::new(), Reply::Data, 200, &[400, 401, 403, 404]);
-    call.path = format!("/api/experimental/automation/{}", call.param(&input.automation_id));
-    call.object();
-    if let Some(value) = &input.name {
-        call.field("name", value);
-    }
-    if let Some(value) = &input.trigger {
-        call.field("trigger", value);
-    }
-    if let Some(value) = &input.action {
-        call.field("action", value);
-    }
-    if let Some(value) = &input.expires {
-        call.field("expires", value);
-    }
-    if let Some(value) = &input.timeout {
-        call.field("timeout", value);
-    }
-    if let Some(value) = &input.state {
-        call.field("state", value);
-    }
-    call
-}
-
 /// `POST /api/experimental/automation/:automationID/pause` (`automation.pause`)
 pub fn experimental_automation_pause(
     input: &ExperimentalAutomationPauseInput,
@@ -1888,6 +1873,35 @@ pub fn experimental_automation_resume(
 pub fn experimental_automation_run(input: &ExperimentalAutomationRunInput) -> Call<ExperimentalAutomationRunOutput> {
     let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 403, 404]);
     call.path = format!("/api/experimental/automation/{}/run", call.param(&input.automation_id));
+    call
+}
+
+/// `POST /api/experimental/automation/:automationID/update` (`automation.update`)
+pub fn experimental_automation_update(
+    input: &ExperimentalAutomationUpdateInput,
+) -> Call<ExperimentalAutomationUpdateOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 403, 404]);
+    call.path = format!("/api/experimental/automation/{}/update", call.param(&input.automation_id));
+    call.object();
+    call.field("id", &input.id);
+    if let Some(value) = &input.name {
+        call.field("name", value);
+    }
+    if let Some(value) = &input.trigger {
+        call.field("trigger", value);
+    }
+    if let Some(value) = &input.action {
+        call.field("action", value);
+    }
+    if let Some(value) = &input.expires {
+        call.field("expires", value);
+    }
+    if let Some(value) = &input.timeout {
+        call.field("timeout", value);
+    }
+    if let Some(value) = &input.state {
+        call.field("state", value);
+    }
     call
 }
 
@@ -3247,6 +3261,10 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             .cast())
         })()),
         "form.list" => Some((|| Ok(form_list(&FormListInput { location: field(input, "location")? }).cast()))()),
+        "global.auto-approve.get" => Some((|| Ok(global_auto_approve_get().cast()))()),
+        "global.auto-approve.set" => Some((|| {
+            Ok(global_auto_approve_set(&GlobalAutoApproveSetInput { enabled: field(input, "enabled")? }).cast())
+        })()),
         "permission.request.list" => Some((|| {
             Ok(permission_request_list(&PermissionRequestListInput { location: field(input, "location")? }).cast())
         })()),
@@ -3502,18 +3520,6 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
             })
             .cast())
         })()),
-        "experimental.automation.update" => Some((|| {
-            Ok(experimental_automation_update(&ExperimentalAutomationUpdateInput {
-                automation_id: field(input, "automationID")?,
-                name: field(input, "name")?,
-                trigger: field(input, "trigger")?,
-                action: field(input, "action")?,
-                expires: field(input, "expires")?,
-                timeout: field(input, "timeout")?,
-                state: field(input, "state")?,
-            })
-            .cast())
-        })()),
         "experimental.automation.pause" => Some((|| {
             Ok(experimental_automation_pause(&ExperimentalAutomationPauseInput {
                 automation_id: field(input, "automationID")?,
@@ -3529,6 +3535,19 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         "experimental.automation.run" => Some((|| {
             Ok(experimental_automation_run(&ExperimentalAutomationRunInput {
                 automation_id: field(input, "automationID")?,
+            })
+            .cast())
+        })()),
+        "experimental.automation.update" => Some((|| {
+            Ok(experimental_automation_update(&ExperimentalAutomationUpdateInput {
+                automation_id: field(input, "automationID")?,
+                id: field(input, "id")?,
+                name: field(input, "name")?,
+                trigger: field(input, "trigger")?,
+                action: field(input, "action")?,
+                expires: field(input, "expires")?,
+                timeout: field(input, "timeout")?,
+                state: field(input, "state")?,
             })
             .cast())
         })()),
