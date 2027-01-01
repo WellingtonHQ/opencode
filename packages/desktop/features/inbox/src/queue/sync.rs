@@ -8,6 +8,16 @@ use super::{QueueHost, send_failed, step_queue, transfer};
 /// `session.inbox.*` in the server's copy (`App::apply_shared`): a delivered prompt joins
 /// the end of the transcript, where the server puts it.
 pub fn apply_inbox(host: &mut dyn QueueHost, ty: &str, data: &serde_json::Value, sid: &str) -> bool {
+    // A pending prompt's sent time, for Message details: recorded at admission (the app's
+    // clock, a few ms after the send) and superseded by the server's `time.created` on
+    // delivery (`transcript.rs`), so the bubble shows a queue time before it is delivered.
+    if ty == "session.inbox.enqueued"
+        && data["item"]["type"] == "user"
+        && let Some(id) = data["inboxID"].as_str()
+        && model::user_created(id).is_none()
+    {
+        model::set_user_created(id, host.now_ms());
+    }
     let settled = if ty == "session.inbox.enqueued"
         && data["item"]["type"] == "user"
         && let Some(id) = data["inboxID"].as_str()

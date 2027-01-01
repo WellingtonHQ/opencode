@@ -334,7 +334,14 @@ fn memo_pending_row_inner(
         ([above, below, c.ctx.smooth_timeline], pf.flags),
         pf.quotes_spring,
         [pf.fold.viewport.to_bits(), top.to_bits()],
-        ((position != PromptPosition::PendingTail).then(|| s.user_status_version(id)), md_aux),
+        (
+            (position != PromptPosition::PendingTail).then(|| s.user_status_version(id)),
+            md_aux,
+            // `footer_stamp` keys the row on the sent-time label and Message details, so a
+            // pending prompt's queue-time footer re-renders when the setting flips or the
+            // minute turns over.
+            s.footer_stamp(&c.t, id),
+        ),
     );
     Some(c.spec.memo_row(p, c.shell, stamp_cache::TAG_PENDING, ver, || {
         let run = Place { above, below, top, fold: pf.fold };

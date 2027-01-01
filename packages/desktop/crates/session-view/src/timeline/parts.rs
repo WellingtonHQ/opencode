@@ -480,7 +480,17 @@ fn user_bubble_inner(s: &dyn ops::BubbleOps, p: &Pal, a: UserBubbleArgs<'_>) -> 
     let status = if position == PromptPosition::PendingTail { None } else { s.user_status(p, id) };
     let definite_width = (scan.is_active() && scan.has_block()) || virtualized;
     if pending {
-        return ui::wrap_bubble_row(face, status, None, over, moving_fold, definite_width);
+        // Message details shows a pending prompt's queue time in the gap under its bubble (no
+        // Copy or actions until it is delivered). Its created time is recorded at admission
+        // (`queue::sync::apply_inbox`), so `sent_label` resolves it before delivery.
+        let sent = s
+            .show_message_metadata()
+            .then(|| sent_label(id, s.now_minute_ms()))
+            .flatten();
+        let footer = sent
+            .map(|label| ui::prompt_footer(p, None, None, Some(label), prompt_hover(id), false, true, false))
+            .flatten();
+        return ui::wrap_bubble_row(face, status, footer, over, moving_fold, definite_width);
     }
     let assistive = s.assistive();
     let (hover, compact, turn) = s.prompt_run_info(session, id, assistive);

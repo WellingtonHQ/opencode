@@ -390,7 +390,9 @@ fn lane_state_inner(
         let quiet = s.reduced_motion() || s.software_decorative_reduced();
         f.working.show_working(tk, working, now, quiet, thought_row && s.smooth_timeline());
         f.interrupted.show(tk, interrupted, now, quiet);
-        f.footer.show(tk, copy, now, quiet);
+        // Message details keeps the run's footer up while the turn is live, so its sent time
+        // stands in (and the lane grows for it) before Copy lands.
+        f.footer.show(tk, copy || s.show_message_metadata(), now, quiet);
         f.note_track_owner(session);
         f.visible_mask(tk)
     });
